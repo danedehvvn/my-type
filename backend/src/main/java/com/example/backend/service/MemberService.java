@@ -32,13 +32,16 @@ public class MemberService {
     private final ProfileImageService profileImageService;
     private final PostService postService;
     private final PostLikeService postLikeService;
+    private final PhotoVerificationService photoVerificationService;
     private final ApplicationEventPublisher events;
 
     public MemberService(ParticipationService participationService,
                          ChatRoomService chatRoomService,
                          MemberRepository memberRepository, PasswordEncoder passwordEncoder, TokenManager tokenManager,
                          ProfileImageService profileImageService, PostService postService,
-                         PostLikeService postLikeService, ApplicationEventPublisher events) {
+                         PostLikeService postLikeService,
+                         PhotoVerificationService photoVerificationService,
+                         ApplicationEventPublisher events) {
         this.participationService = participationService;
         this.chatRoomService = chatRoomService;
         this.memberRepository = memberRepository;
@@ -47,6 +50,7 @@ public class MemberService {
         this.profileImageService = profileImageService;
         this.postService = postService;
         this.postLikeService = postLikeService;
+        this.photoVerificationService = photoVerificationService;
         this.events = events;
     }
 
@@ -113,6 +117,7 @@ public class MemberService {
         postLikeService.deleteAllByMember(memberId);
         participationService.cancelAllByMember(memberId);
         chatRoomService.leaveAllByMemberId(memberId);
+        photoVerificationService.deleteByMember(memberId);
         profileImageService.deleteAllByMember(memberId);
         member.withdraw();
         tokenManager.blacklistAccessToken(accessToken);

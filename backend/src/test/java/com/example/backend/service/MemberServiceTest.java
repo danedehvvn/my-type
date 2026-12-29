@@ -45,6 +45,8 @@ class MemberServiceTest {
     private PostService postService;
     @Mock
     private PostLikeService postLikeService;
+    @Mock
+    private PhotoVerificationService photoVerificationService;
     @InjectMocks
     private MemberService memberService;
 
@@ -94,6 +96,7 @@ class MemberServiceTest {
         verify(tokenManager).blockMember(MEMBER_ID);
         verify(profileImageService).deleteAllByMember(MEMBER_ID);
         verify(postLikeService).deleteAllByMember(MEMBER_ID);
+        verify(photoVerificationService).deleteByMember(MEMBER_ID);
     }
 
     @Test

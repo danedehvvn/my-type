@@ -131,6 +131,23 @@ public class PhotoVerificationService {
         finish(verification, VerificationStatus.REJECTED, null, null);
     }
 
+    // 회원 탈퇴 : 사진 인증 내역과 확인 대기 중인 셀카를 지운다
+    @Transactional
+    public void deleteByMember(Long memberId) {
+        // 신청, 승인, 반려와 겹치지 않도록 프로필을 먼저 잠근다
+        profileRepository.findByMemberIdForUpdate(memberId);
+
+        verificationRepository.findByMember_IdAndVerifyType(memberId, VerifyType.PHOTO)
+                .ifPresent(verification -> {
+                    // 셀카 파일은 대기 중일 때만 남아 있다
+                    if (verification.getStatus() == VerificationStatus.PENDING) {
+                        imageCleanup.removeAfterCommit(ImageType.VERIFICATION, verification.getVerifiedValue());
+                    }
+
+                    verificationRepository.delete(verification);
+                });
+    }
+
     // 확인이 끝난 셀카는 더 필요 없으므로 지운다
     private void finish(Verification verification, VerificationStatus status, String value, LocalDateTime verifiedAt) {
         imageCleanup.removeAfterCommit(ImageType.VERIFICATION, verification.getVerifiedValue());
