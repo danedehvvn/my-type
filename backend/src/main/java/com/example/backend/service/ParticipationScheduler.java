@@ -26,7 +26,14 @@ public class ParticipationScheduler {
     // 1분 (60,000ms) 마다 실행
     @Scheduled(fixedDelay = 60000)
     public void rejectExpired() {
-        service.rejectExpired();
+        for (Long postId : service.findExpiredPostIds()) {
+            try {
+                service.rejectExpired(postId);
+            } catch (RuntimeException e) {
+                // 한 게시글이 실패해도 나머지는 계속 처리한다
+                log.error("자동 거절 실패 postId = {}", postId, e);
+            }
+        }
     }
 
     // 마감 1시간 뒤 수락 결과가 확정되면 채팅방을 자동으로 만든다
