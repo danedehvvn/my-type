@@ -40,7 +40,8 @@ public interface ParticipationService {
     List<ApplicantProfileDto> findApplicantProfiles(Long postId, Long memberId);
 
     // 마감 후 1시간이 지나도 대기 중인 신청을 자동으로 거절
-    void rejectExpired();
+    List<Long> findExpiredPostIds();
+    void rejectExpired(Long postId);
 
     // 수락 결과가 확정돼서 채팅방을 만들어야 하는 게시글 번호 목록
     List<Long> findPostIdsForChatRoom();

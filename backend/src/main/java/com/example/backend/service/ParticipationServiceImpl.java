@@ -440,44 +440,45 @@ public class ParticipationServiceImpl implements ParticipationService {
     }
 
     @Override
+    public List<Long> findExpiredPostIds() {
+        return participationRepository.findExpiredPostIds(ParticipationStatus.APPLIED,
+                PostStatus.CLOSED, LocalDateTime.now().minusHours(DECISION_HOURS));
+    }
+
+    @Override
     @Transactional
-    public void rejectExpired() {
+    public void rejectExpired(Long postId) {
 
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime cutoff = now.minusHours(DECISION_HOURS);
 
-        List<Long> postIds = participationRepository.findExpiredPostIds(ParticipationStatus.APPLIED,
-                PostStatus.CLOSED,cutoff);
+        // 게시글 잠금
+        Post post = postRepository.findByIdForUpdate(postId)
+                .orElse(null);
 
-        for (Long postId : postIds) {
+        // 잠금을 얻은 이후에도 자동 거절 대상인지 재검증
+        if (post == null
+                || post.getStatus() != PostStatus.CLOSED
+                || post.getClosedAt() == null
+                || post.getClosedAt().isAfter(cutoff)) {
+            return;
+        }
 
-            // 게시글 잠금
-            Post post = postRepository.findByIdForUpdate(postId)
-                    .orElse(null);
+        // 참여 내역을 최신 상태로 잠금 조회
+        List<Participation> participations =
+                participationRepository.findAllForCancellation(postId);
 
-            // 잠금을 얻은 이후에도 자동 거절 대상인지 재검증
-            if (post == null
-                    || post.getStatus() != PostStatus.CLOSED
-                    || post.getClosedAt() == null
-                    || post.getClosedAt().isAfter(cutoff)) {continue;
+        for (Participation participation : participations) {
+
+            if (participation.isHost()
+                    || participation.getStatus() != ParticipationStatus.APPLIED) {
+                continue;
             }
 
-            // 참여 내역을 최신 상태로 잠금 조회
-            List<Participation> participations =
-                    participationRepository.findAllForCancellation(postId);
+            participation.setStatus(ParticipationStatus.REJECTED);
+            participation.setDecidedAt(now);
 
-            for (Participation participation : participations) {
-
-                if (participation.isHost()
-                        || participation.getStatus() != ParticipationStatus.APPLIED) {
-                    continue;
-                }
-
-                participation.setStatus(ParticipationStatus.REJECTED);
-                participation.setDecidedAt(now);
-
-                notificationService.notifyParticipate(participation,NotificationType.REJECT);
-            }
+            notificationService.notifyParticipate(participation, NotificationType.REJECT);
         }
     }
 
