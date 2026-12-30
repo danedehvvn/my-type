@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>내 활동 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <script src="/js/common.js"></script>
+    <style>
+        .tabs { display: flex; border-bottom: 1px solid #ddd; }
+        .tabs button { padding: 14px 28px; border: 0; border-bottom: 3px solid transparent; background: none; color: #888; font-size: 17px; cursor: pointer; }
+        .tabs button.active { color: #222; font-weight: 700; border-bottom-color: #333; }
+
+        .row { display: flex; align-items: center; gap: 20px; padding: 24px 0; border-bottom: 1px solid #eee; }
+        .row.dim .main { opacity: .45; }
+        .row .main { flex: 1; min-width: 0; }
+        .row .title { font-size: 18px; font-weight: 800; overflow-wrap: anywhere; }
+        .row .title:hover { text-decoration: underline; }
+        .row p { margin: 6px 0 0; overflow-wrap: anywhere; }
+        .row .ops { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex-shrink: 0; }
+        .row .ops > div { display: flex; align-items: center; gap: 12px; }
+        @media (max-width: 720px) {
+            .tabs button { flex: 1; padding: 14px 8px; font-size: 16px; }
+            .row { flex-direction: column; align-items: stretch; gap: 12px; }
+            .row .ops > div { align-self: stretch; justify-content: space-between; }
+        }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(true, true)}"></header>
+
+<div class="mp-layout">
+    <aside th:replace="~{fragments/mypage-nav :: nav('activity')}"></aside>
+
+    <section>
+        <div class="title-row"><h1>내 활동</h1></div>
+        <div class="tabs" id="tabs" role="tablist"></div>
+        <div id="list" role="tabpanel"></div>
+    </section>
+</div>
+
+<script th:inline="javascript">
+    const MY_ID = /*[[${myId}]]*/ 0;
+    const PARTICIPATION_STATUS = { APPLIED: '확인 중', ACCEPTED: '참여 확정', REJECTED: '거절', CANCELLED: '신청 취소' };
+    const list = document.getElementById('list');
+    let tab;
+
+    const button = (text, cls, onclick) => {
+        const b = el('button', cls, text);
+        b.type = 'button';
+        b.onclick = onclick;
+        return b;
+    };
+
+    const fetchMyPosts = async () => {
+        const posts = [];
+
+        for (let page = 0, total = 1; page < total; page++) {
+            const data = await api(`/api/posts?mine=true&page=${page}&size=100`);
+
+            posts.push(...data.content);
+            total = data.totalPages;
+        }
+
+        return posts;
+    };
+
+    // 공통 행: 제목(상세 링크) · 유형/지역/일시 · 추가 문구 | 상태 · 버튼, 그 아래 신청 취소 링크 또는 안내 문구
+    function row(p, { dim, note, state, active, action, link }) {
+        const title = el(p.title ? 'a' : 'span', 'title', p.title ?? '삭제된 게시글');
+        if (p.title) title.href = `/posts/${p.postId}?from=activity&tab=${TABS.indexOf(tab)}`;   // 상세의 돌아가기가 '내 활동으로 가기'로 바뀌고 보던 탭으로 돌아온다
+        const main = el('div', 'main');
+        main.append(title,
+            el('p', 'muted', [MATCH_TYPE[p.matchType], p.region, p.meetAt && fmtDateTime(p.meetAt)].filter(Boolean).join(' · ')));
+        if (note) main.append(el('p', null, note));
+        const ops = el('div', 'ops');
+        const line = el('div');
+        line.append(el('span', 'pill' + (active ? ' dark' : ''), state));
+        if (action) line.append(action);
+        ops.append(line);
+        if (link) ops.append(link);
+        const r = el('div', 'row' + (dim ? ' dim' : ''));
+        r.append(main, ops);
+        return r;
+    }
+
+    function postRow(p) {
+        const recruiting = p.status === 'RECRUITING';
+        return row(p, {
+            dim: p.status === 'CANCELLED',
+            state: POST_STATUS[p.status],
+            active: recruiting,
+            action: p.status !== 'CANCELLED' && button('신청자 관리', 'btn', () => location.href = `/posts/${p.postId}/applicants`)
+        });
+    }
+
+    // 삭제된 글은 일시를 알 수 없어 지난 모임으로 보지 않는다
+    const isPast = (post) => !!post && new Date(post.meetAt) <= new Date();
+
+    // 참여 신청: 아직 일시가 지나지 않은 모임
+    const fetchUpcoming = async () => (await fetchMyParticipations()).filter(m => !isPast(m.post));
+
+    // 지난 모임: 일시가 지났고 참여가 확정됐던 모임 (최근 순) + 이미 평가했는지
+    async function fetchPast() {
+        const [mine, rated] = await Promise.all([fetchMyParticipations(), fetchRatedPostIds()]);
+        return mine.filter(m => isPast(m.post) && m.status === 'ACCEPTED' && m.post.status !== 'CANCELLED')
+            .sort((a, b) => new Date(b.post.meetAt) - new Date(a.post.meetAt))
+            .map(m => ({ ...m, rated: rated.has(m.postId) }));
+    }
+
+    function pastRow(p) {
+        return row({ ...p.post, postId: p.postId }, {
+            state: '참여 완료',
+            action: canRateHost(p.post, p.status) && rateHostButton(p.postId, p.rated, 'btn')
+        });
+    }
+
+    function participationRow(p) {
+        const post = p.post;
+        const alive = p.status === 'APPLIED' || p.status === 'ACCEPTED';
+        return row({ ...post, postId: p.postId }, {
+            dim: !alive,
+            note: p.message ? `“${p.message}”` : null,
+            state: PARTICIPATION_STATUS[p.status],
+            active: p.status === 'ACCEPTED',
+            link: post && alive && !isMatched(post, p.status) && (!isChangeable(post) ? el('span', 'muted', CANCEL_CLOSED) : button('신청 취소', 'link', async () => {
+                if (!confirm('신청을 취소할까요?')) return;
+                try {
+                    await api(`/api/posts/${p.postId}/participations/cancel`, { method: 'PUT' });
+                    show(TABS[1]);
+                } catch (e) { alert(e.message); }
+            }))
+        });
+    }
+
+    const TABS = [
+        { label: '내가 쓴 글', load: fetchMyPosts, row: postRow, empty: '아직 작성한 글이 없어요.' },
+        { label: '참여 신청', load: fetchUpcoming, row: participationRow, empty: '참여 신청한 예정된 모임이 없어요.' },
+        { label: '지난 모임', load: fetchPast, row: pastRow, empty: '아직 참여한 지난 모임이 없어요.' }
+    ];
+
+    async function show(t) {
+        tab = t;
+        history.replaceState(null, '', `?tab=${TABS.indexOf(t)}`);   // 새로고침·뒤로 가기에도 보던 탭 유지
+        document.getElementById('tabs').replaceChildren(...TABS.map(x => {
+            const b = button(x.label, x === t ? 'active' : '', () => show(x));
+            b.setAttribute('role', 'tab');
+            b.setAttribute('aria-selected', String(x === t));
+            return b;
+        }));
+        list.replaceChildren(el('p', 'msg', '불러오는 중…'));
+        let nodes;
+        try {
+            const items = await t.load();
+            nodes = items.length ? items.map(t.row) : [el('p', 'msg', t.empty)];
+        } catch (e) {
+            const m = el('p', 'msg', '목록을 불러오지 못했어요. ');
+            m.append(button('다시 시도', 'btn', () => show(t)));
+            nodes = [m];
+        }
+        if (tab === t) list.replaceChildren(...nodes);   // 불러오는 동안 탭을 바꿨으면 버린다
+    }
+
+    show(TABS[Number(new URLSearchParams(location.search).get('tab'))] ?? TABS[0]);
+</script>
+</body>
+</html>

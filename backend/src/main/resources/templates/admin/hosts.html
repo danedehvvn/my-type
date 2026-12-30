@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>주선자 검증 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <style>
+        .layout { display: grid; grid-template-columns: 380px 1fr; gap: 48px; align-items: start; }
+        .tabs { display: flex; margin-bottom: 12px; border-bottom: 1px solid #ddd; }
+        .tabs button { padding: 12px 16px; border: 0; border-bottom: 3px solid transparent; background: none; color: #888; cursor: pointer; }
+        .tabs button.active { color: #222; font-weight: 700; border-bottom-color: #333; }
+        .item { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 14px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; }
+        .item:hover { background: #f7f7f5; }
+        .item.active { background: #eeeeea; }
+        .item > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+        .item .muted { display: block; margin-top: 2px; }
+        .item .pill { flex: none; }
+        .item.active .pill:not(.dark) { background: #fff; }
+
+        .who { display: flex; align-items: center; gap: 16px; }
+        .who > div:nth-child(2) { flex: 1; min-width: 0; }
+        .who h2 { margin: 0 0 4px; font-size: 20px; overflow-wrap: anywhere; }
+        .who p { margin: 0; }
+        #detail h3 { margin: 28px 0 12px; font-size: 15px; }
+        .gray { margin: 0; padding: 18px 20px; border-radius: 10px; background: #f3f3f1; white-space: pre-wrap; overflow-wrap: anywhere; }
+        dl.gray { display: grid; grid-template-columns: 100px 1fr; gap: 12px; }
+        dt { color: #888; }
+        dd { margin: 0; }
+        .actions { display: grid; grid-template-columns: 1fr 2fr; gap: 10px; margin: 14px 0; }
+        .actions .btn { padding: 14px; }
+        @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
+        @media (max-width: 560px) { .container { padding: 24px 20px; } }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(true, false)}"></header>
+<main class="container">
+    <a class="muted" href="/admin">‹ 관리자 홈</a>
+    <div class="title-row"><h1>주선자 검증</h1></div>
+    <div class="layout">
+        <section>
+            <div class="tabs" id="tabs" role="tablist"></div>
+            <div id="list" role="tabpanel"><p class="msg">불러오는 중…</p></div>
+        </section>
+        <section id="detail"></section>
+    </div>
+</main>
+
+<script src="/js/common.js"></script>
+<script>
+    const STATUS = { PENDING: '검증 대기', APPROVED: '승인', REJECTED: '반려' };
+    const list = document.getElementById('list');
+    const detail = document.getElementById('detail');
+    let applications = [], members = new Map();
+    const details = new Map();
+    let tab = 'PENDING', selectedId = null;
+
+    // ponytail: 상태 필터·회원 단건 API가 없어 전체를 받아 화면에서 나눈다. 신청·회원이 많아지면 서버 필터로 교체
+    async function fetchApplications() {
+        const all = [];
+        for (let page = 0, total = 1; page < total; page++) {
+            const data = await api(`/api/admin/hosts?page=${page}&size=100`);
+            all.push(...data.content);
+            total = data.totalPages ?? data.page.totalPages;
+        }
+        return all.sort((a, b) => b.id - a.id);
+    }
+    async function fetchList(url) {   // 전체 개수를 주지 않는 관리자 목록 API
+        const all = [];
+        for (let page = 0; ; page++) {
+            const rows = await api(`${url}?pageNumber=${page}&pageSize=100`);
+            all.push(...rows);
+            if (rows.length < 100) return all;
+        }
+    }
+
+    const nickname = (a) => members.get(a.memberId)?.nickname ?? `회원 #${a.memberId}`;
+    function age(birthDate) {
+        const [y, m, d] = birthDate.split('-').map(Number);
+        const now = new Date();
+        return now.getFullYear() - y - (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d) ? 1 : 0);
+    }
+
+    function render() {
+        const shown = applications.filter(a => a.status === tab);
+        if (!shown.some(a => a.id === selectedId)) selectedId = shown[0]?.id ?? null;
+
+        document.getElementById('tabs').replaceChildren(...Object.entries(STATUS).map(([value, label]) => {
+            const b = el('button', value === tab ? 'active' : '', `${label} ${applications.filter(a => a.status === value).length}`);
+            b.type = 'button';
+            b.setAttribute('role', 'tab');
+            b.setAttribute('aria-selected', String(value === tab));
+            b.onclick = () => { tab = value; render(); };
+            return b;
+        }));
+        list.replaceChildren(...shown.map(a => {
+            const b = el('button', 'item' + (a.id === selectedId ? ' active' : ''));
+            b.type = 'button';
+            const name = el('span');
+            name.append(el('b', null, nickname(a)), el('span', 'muted', `신청 번호 ${a.id}`));
+            b.append(name, el('span', 'pill' + (a.status === 'APPROVED' ? ' dark' : ''), STATUS[a.status]));
+            b.onclick = () => { selectedId = a.id; render(); };
+            return b;
+        }));
+        if (!shown.length) list.append(el('p', 'msg', `${STATUS[tab]} 상태인 신청이 없어요.`));
+        renderDetail(shown.find(a => a.id === selectedId));
+    }
+
+    function renderDetail(a) {
+        if (!a) return detail.replaceChildren();
+        const m = members.get(a.memberId);
+        const who = el('div', 'who');
+        const info = el('div');
+        info.append(el('h2', null, nickname(a)), el('p', 'muted', m
+            ? `${m.gender === 'FEMALE' ? '여' : '남'} · ${age(m.birthDate)}세 · 신청 번호 ${a.id}` : `신청 번호 ${a.id}`));
+        const link = el('a', 'link', '회원 상세');
+        link.href = `/admin/members/${a.memberId}`;
+        who.append(avatar(a.memberId), info, link);
+
+        const history = el('dl', 'gray');
+        const meetingCount = el('dd', null, '불러오는 중…');
+        const reportCount = el('dd', null, '불러오는 중…');
+        history.append(el('dt', null, '가입일'), el('dd', null, fmtYmd(m?.createdAt)),
+            el('dt', null, '미팅 참여'), meetingCount, el('dt', null, '받은 신고'), reportCount);
+        if (!details.has(a.memberId)) details.set(a.memberId, api(`/api/admin/members/${a.memberId}`));
+        details.get(a.memberId).then(d => {
+            meetingCount.textContent = `${d.meetingCount}회`;
+            reportCount.textContent = `${d.reportCount}건`;
+        }, () => {
+            details.delete(a.memberId);
+            meetingCount.textContent = reportCount.textContent = '불러오지 못했어요';
+        });
+
+        const verification = el('dl', 'gray');
+        for (const [k, done] of [
+            ['휴대폰 인증', a.phoneVerified],
+            ['동네 인증', a.regionVerified]
+        ])
+            verification.append(el('dt', null, k), el('dd', null, done ? '완료' : '미완료'));
+        detail.replaceChildren(who,
+            el('h3', null, '인증 결과'), verification,
+            el('h3', null, '소개글'), el('p', 'gray', a.introduction || '작성한 소개글이 없어요.'),
+            el('h3', null, '회원 이력'), history);
+        if (a.status === 'REJECTED') detail.append(el('h3', null, '반려 사유'), el('p', 'gray', a.rejectReason));
+        if (a.status === 'PENDING') detail.append(...reviewForm(a));
+    }
+
+    function reviewForm(a) {
+        const title = el('h3');
+        const label = el('label', null, '반려 사유');
+        label.htmlFor = 'reason';
+        title.append(label);
+        const reason = el('input', 'input');
+        reason.id = 'reason';
+        reason.maxLength = 300;
+        reason.placeholder = '반려 시 회원에게 전달할 사유를 입력하세요';
+        const error = el('p', 'error');
+        error.setAttribute('role', 'alert');
+        const reject = el('button', 'btn', '반려');
+        const approve = el('button', 'btn dark', '승인');
+        reject.type = approve.type = 'button';
+        const verified = a.phoneVerified && a.regionVerified;
+        approve.disabled = !verified;
+
+        const review = async (action, body) => {
+            if (!confirm(`${nickname(a)}님의 신청을 ${action === 'approve' ? '승인' : '반려'}할까요?`)) return;
+            error.textContent = '';
+            reject.disabled = approve.disabled = true;
+            try {
+                const updated = await api(`/api/admin/hosts/${a.id}/${action}`, { method: 'PATCH', body });
+                applications = applications.map(x => x.id === a.id ? updated : x);
+                render();
+            } catch (e) {
+                error.textContent = e.message;
+                reject.disabled = false;
+                approve.disabled = !verified;
+            }
+        };
+        approve.onclick = () => review('approve');
+        reject.onclick = () => {
+            const rejectReason = reason.value.trim();
+            if (!rejectReason) {
+                error.textContent = '반려 사유를 입력해 주세요.';
+                return reason.focus();
+            }
+            review('reject', { rejectReason });
+        };
+        const actions = el('div', 'actions');
+        actions.append(reject, approve);
+        return [title, reason, error, actions,
+            el('p', 'muted', verified ? '승인된 회원이 주선자 정기 결제를 마치면 주선자 권한이 부여돼요'
+                : '신청자가 휴대폰 인증과 동네 인증을 모두 마쳐야 승인할 수 있어요')];
+    }
+
+    async function load() {
+        try {
+            const [apps, memberList] = await Promise.all([
+                fetchApplications(),
+                fetchList('/api/admin/members')
+            ]);
+            applications = apps;
+            members = new Map(memberList.map(m => [m.id, m]));
+            render();
+        } catch (e) {
+            const retry = el('button', 'btn', '다시 시도');
+            retry.type = 'button';
+            retry.onclick = load;
+            const p = el('p', 'msg', e.message + ' ');
+            p.append(retry);
+            list.replaceChildren(p);
+        }
+    }
+
+    load();
+</script>
+</body>
+</html>

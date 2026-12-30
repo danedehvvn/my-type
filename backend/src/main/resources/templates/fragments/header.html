@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<body>
+<header th:fragment="header(loggedIn, search)">
+    <a class="logo" href="/">취향저격</a>
+    <nav>
+        <a href="/" data-nav="meet">만남</a>
+        <a href="/chats" data-nav="chat">채팅</a>
+    </nav>
+    <script>
+        // 현재 메뉴 표시: /chats 면 채팅, 그 외는 만남 (소켓 엔드포인트가 /chat 이라 화면은 /chats)
+        document.querySelector(`header nav [data-nav="${location.pathname.startsWith('/chats') ? 'chat' : 'meet'}"]`).classList.add('active');
+    </script>
+    <input th:if="${search}" id="search" type="search" placeholder="관심사, 지역, 제목으로 검색">
+    <span th:unless="${search}" class="spacer"></span>
+    <th:block th:if="${loggedIn}">
+        <div class="noti">
+        <button class="bell" id="noti-bell" type="button" aria-label="알림" aria-expanded="false" aria-controls="noti-panel">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/>
+                <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
+            </svg>
+            <span id="noti-badge" hidden></span>
+        </button>
+        <section id="noti-panel" aria-label="알림" hidden>
+            <div class="noti-head"><b>알림</b><span id="noti-msg" role="status"></span><button id="noti-read-all" type="button">전체 읽음</button></div>
+            <div id="noti-list"></div>
+            <button id="noti-more" type="button" hidden>이전 알림 더 보기</button>
+        </section>
+        </div>
+        <script type="module" src="/js/notification.js"></script>
+        <a class="btn-gray" href="/mypage">프로필</a>
+    </th:block>
+    <a th:unless="${loggedIn}" class="btn-gray" href="/login">로그인/회원가입</a>
+    <script th:if="${search}">
+        // 메인이 아닌 화면에서 검색하면 메인으로 넘긴다. 메인은 자체 핸들러를 쓴다.
+        if (location.pathname !== '/') {
+            document.getElementById('search').onkeydown = (e) => {
+                if (e.key === 'Enter') location.href = '/?keyword=' + encodeURIComponent(e.target.value.trim());
+            };
+        }
+    </script>
+</header>
+</body>
+</html>

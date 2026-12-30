@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>결제 내역 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <style>
+        .layout { display: grid; grid-template-columns: 1fr 360px; gap: 40px; align-items: start; }
+        .back { color: #666; font-size: 14px; }
+        .title { display: flex; align-items: baseline; gap: 14px; margin: 16px 0 24px; flex-wrap: wrap; }
+        .title h1 { margin: 0; font-size: 28px; }
+        .tabs { display: flex; border-bottom: 1px solid #ddd; }
+        .tabs button { padding: 14px 28px; border: 0; border-bottom: 3px solid transparent; background: none; color: #888; font-size: 17px; cursor: pointer; }
+        .tabs button.active { color: #222; font-weight: 700; border-bottom-color: #333; }
+
+        .row { display: grid; grid-template-columns: 100px 1fr auto 100px; align-items: center; gap: 16px; padding: 22px 0; border-bottom: 1px solid #eee; }
+        .row b { overflow-wrap: anywhere; }
+        .row p { margin: 4px 0 0; }
+        .row .pill { justify-self: end; white-space: nowrap; }
+
+        aside h2 { margin: 0 0 20px; font-size: 18px; }
+        dl { display: grid; grid-template-columns: 1fr auto; gap: 14px; margin: 0; }
+        dl + dl { margin-top: 20px; padding-top: 20px; border-top: 1px solid #eee; }
+        dt { color: #666; }
+        dd { margin: 0; }
+        @media (max-width: 960px) { .layout { grid-template-columns: 1fr; } }
+        @media (max-width: 560px) {
+            .container { padding: 24px 20px; }
+            .tabs button { flex: 1; padding: 14px 8px; }
+            .row { grid-template-columns: 1fr auto; gap: 8px 16px; }
+        }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(true, true)}"></header>
+
+<main class="container">
+    <div class="layout">
+        <section>
+            <a class="back" href="/mypage/subscription">‹ 정기 결제로 돌아가기</a>
+            <div class="title"><h1>결제 내역</h1><span class="muted">정기 결제와 참가비 내역을 확인해요</span></div>
+            <div class="tabs" id="tabs" role="tablist"></div>
+            <div id="list" role="tabpanel"></div>
+        </section>
+        <aside>
+            <div class="box">
+                <h2>이용 중인 정기 결제</h2>
+                <div id="subs"><p class="muted">불러오는 중…</p></div>
+            </div>
+        </aside>
+    </div>
+</main>
+
+<script src="/js/common.js"></script>
+<script>
+    const TABS = [ ['', '전체'], ['SUBSCRIPTION', '정기 결제'], ['PARTICIPATION', '참가비'] ];   // [ 를 붙여 쓰면 Thymeleaf 가 표현식으로 읽는다
+    let hostTab = false;                                                     // 정산 탭을 보여줄지 (init 에서 결정)
+    const tabs = () => hostTab ? [...TABS, ['SETTLEMENT', '정산 내역']] : TABS;
+    const list = document.getElementById('list');
+    let tab = '', seq = 0;
+
+    function row(p) {
+        const fee = p.paymentType === 'PARTICIPATION';                       // 참가비인지
+        const refunded = p.status === 'REFUNDED';                            // 환불됨
+        const settled = p.status === 'SETTLED';                              // 미팅이 끝나 주선자에게 정산됨
+        const main = el('div');
+        main.append(el('b', null, fee ? p.title : `${p.title} 정기 결제`));
+        const note = [p.method, refunded && `${fmtYmd(p.refundedAt)} 환급`].filter(Boolean).join(' · ');
+        if (note) main.append(el('p', 'muted', note));
+        const r = el('div', 'row');
+        r.append(el('span', 'muted', fmtYmd(p.paidAt)), main, el('span', null, `${p.amount.toLocaleString()}원`),
+            el('span', 'pill' + (fee || refunded ? '' : ' dark'),
+                refunded ? '환급 완료' : settled ? '참여 완료' : fee ? '보관 중' : '결제 완료'));   // SETTLED 는 "참여 완료"
+        return r;
+    }
+
+    const won = (n) => `${n.toLocaleString()}원`;
+
+    // 정산 내역 한 줄 표시
+    function settlementRow(s) {
+        const settled = s.status === 'SETTLED';
+        const link = el('a', null, s.postTitle);
+        link.href = `/posts/${s.postId}`;
+        const title = el('b');
+        title.append(link);
+        const main = el('div');
+        main.append(title, el('p', 'muted', settled ? `${fmtYmd(s.settledAt)} 정산` : '미팅 다음 날 정산돼요'));
+        const r = el('div', 'row');
+        r.append(el('span', 'muted', fmtYmd(s.paidAt)), main, el('span', null, won(s.amount)),
+            el('span', 'pill' + (settled ? ' dark' : ''), settled ? '정산 완료' : '정산 예정'));
+        return r;
+    }
+
+    // 정산 탭 전체(합계)
+    function settlementNodes(data) {
+        const sum = el('dl');
+        sum.append(el('dt', null, '정산 완료'), el('dd', null, won(data.settledTotal)),
+            el('dt', null, '정산 예정'), el('dd', null, won(data.pendingTotal)));
+        const box = el('div', 'box');
+        box.style.margin = '20px 0 8px';
+        box.append(sum);
+        return [box, ...(data.items.length ? data.items.map(settlementRow)
+            : [el('p', 'msg', '정산 내역이 없어요.')])];
+    }
+
+    async function load() {
+        const mine = ++seq;   // 탭을 빠르게 바꾸면 늦게 온 응답은 버린다
+        document.getElementById('tabs').replaceChildren(...tabs().map(([v, label]) => {
+            const b = el('button', v === tab ? 'active' : '', label);
+            b.type = 'button';
+            b.setAttribute('role', 'tab');
+            b.setAttribute('aria-selected', String(v === tab));
+            b.onclick = () => { tab = v; load(); };
+            return b;
+        }));
+        list.replaceChildren(el('p', 'msg', '불러오는 중…'));
+        let nodes;
+        try {
+            if (tab === 'SETTLEMENT') {                                      // 정산 탭: 주선자 정산 API
+                nodes = settlementNodes(await api('/api/payments/settlements/me'));
+            } else {                                                         // 나머지 탭: 기존 결제 내역 API
+                const payments = await api('/api/payments/me' + (tab ? `?type=${tab}` : ''));
+                nodes = payments.length ? payments.map(row) : [el('p', 'msg', '결제 내역이 없어요.')];
+            }
+        } catch (e) {
+            const m = el('p', 'msg', e.message + ' ');
+            const retry = el('button', 'btn', '다시 시도');
+            retry.type = 'button';
+            retry.onclick = load;
+            m.append(retry);
+            nodes = [m];
+        }
+        if (mine === seq) list.replaceChildren(...nodes);
+    }
+
+    // TODO: 정기 결제 해지 API가 생기면 [정기 결제 해지] 버튼을 추가한다
+    async function loadSubs() {
+        const box = document.getElementById('subs');
+        try {
+            const subs = await api('/api/subscriptions/me');
+            box.replaceChildren(...subs.map(s => {
+                const lifetime = s.endAt?.startsWith('9999');
+                const dl = el('dl');
+                for (const [k, v] of [
+                    ['상품', s.planName],
+                    ['이용 기간', lifetime ? '평생' : `~ ${fmtYmd(s.endAt)}`],
+                    ['다음 결제일', lifetime ? '결제 없음' : s.autoRenew ? fmtYmd(s.endAt) : '자동 결제 안 함']
+                ]) dl.append(el('dt', null, k), el('dd', null, v));
+                return dl;
+            }));
+            if (!subs.length) box.append(el('p', 'muted', '이용 중인 정기 결제가 없어요.'));
+            return subs;
+        } catch (e) {
+            box.replaceChildren(el('p', 'muted', e.message));
+            return [];
+        }
+    }
+
+    async function init() {
+        const [subs, settle] = await Promise.all([
+            loadSubs(),
+            api('/api/payments/settlements/me').catch(() => null)
+        ]);
+        hostTab = subs.some(s => s.planType === 'HOST') || settle?.items.length > 0;
+        if (hostTab && new URLSearchParams(location.search).get('tab') === 'settlement') tab = 'SETTLEMENT';
+        load();
+    }
+
+    init();
+</script>
+</body>
+</html>

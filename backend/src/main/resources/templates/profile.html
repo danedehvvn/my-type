@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>프로필 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <style>
+        /* 팔로우 전: 버튼 하나 / 팔로우 중: [팔로잉] 넓게 + [팔로우 취소] 작게 */
+        .follow-actions { display: flex; gap: 10px; }
+        .follow-actions .btn { padding: 16px; font-size: 17px; }
+        .follow-actions .main { flex: 1; }
+        .follow-actions .following { cursor: default; }
+        .follow-actions .unfollow { flex: 0 0 auto; padding: 16px 22px; font-size: 14px; font-weight: 400; color: #666; border-color: #ccc; }
+
+        /* ⋯ 메뉴 */
+        .menu { position: relative; }
+        .menu-btn { width: 40px; height: 40px; border: 0; border-radius: 50%; background: none; font-size: 22px; letter-spacing: 1px; cursor: pointer; }
+        .menu-btn:hover { background: #f3f3f1; }
+        .menu-list { position: absolute; right: 0; top: 44px; min-width: 140px; padding: 6px; border: 1px solid #ddd; border-radius: 10px; background: #fff;
+                     box-shadow: 0 4px 16px rgba(0, 0, 0, .08); z-index: 10; }
+        .menu-list button { display: block; width: 100%; padding: 10px 12px; border: 0; border-radius: 6px; background: none; text-align: left; cursor: pointer; }
+        .menu-list button:hover { background: #f5f5f3; }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(true, true)}"></header>
+
+<main class="container" style="max-width: 1100px">
+    <div id="root"><p class="msg">불러오는 중…</p></div>
+</main>
+
+<script src="/js/common.js"></script>
+<script th:inline="javascript">
+    const MEMBER_ID = /*[[${memberId}]]*/ 0;
+    const AGE = /*[[${age}]]*/ null;
+    const root = document.getElementById('root');
+
+    const button = (text, cls, onclick) => {
+        const b = el('button', cls, text);
+        b.type = 'button';
+        b.onclick = onclick;
+        return b;
+    };
+
+    // ⋯ 메뉴: 차단 · 신고
+    function menu(nickname) {
+        const wrap = el('div', 'menu');
+        const list = el('div', 'menu-list');
+        list.hidden = true;
+        list.append(button('차단하기', null, async () => {
+            if (await blockMember(MEMBER_ID, nickname)) location.replace('/mypage/contacts');   // 차단하면 이 프로필은 더 볼 수 없다
+        }), button('신고하기', null, () => location.href = `/report?targetType=PROFILE&targetId=${MEMBER_ID}`));
+        const btn = button('⋯', 'menu-btn', (e) => {
+            e.stopPropagation();
+            list.hidden = !list.hidden;
+            btn.setAttribute('aria-expanded', !list.hidden);
+        });
+        btn.setAttribute('aria-label', '더보기');
+        btn.setAttribute('aria-expanded', 'false');
+        wrap.append(btn, list);
+        return wrap;
+    }
+    // 바깥을 누르면 메뉴 닫기
+    document.addEventListener('click', () => {
+        document.querySelectorAll('.menu-list').forEach(l => l.hidden = true);
+        document.querySelectorAll('.menu-btn').forEach(b => b.setAttribute('aria-expanded', 'false'));
+    });
+
+    function followActions(p) {
+        const box = el('div', 'follow-actions');
+        const toggle = async (method, b) => {
+            b.disabled = true;
+            try {
+                await api(`/api/follows/${MEMBER_ID}`, { method });
+                await load();
+            } catch (e) {
+                alert(e.message);
+                b.disabled = false;
+            }
+        };
+        if (p.followedByMe) {
+            const following = button('팔로잉', 'btn main following', null);
+            following.setAttribute('aria-disabled', 'true');
+            const unfollow = button('팔로우 취소', 'btn unfollow', () => {
+                if (confirm(`${p.nickname}님 팔로우를 취소할까요?`)) toggle('DELETE', unfollow);
+            });
+            box.append(following, unfollow);
+        } else {
+            const follow = button('팔로우', 'btn dark main', () => toggle('POST', follow));
+            box.append(follow);
+        }
+        return box;
+    }
+
+    async function load() {
+        let p, photos;
+        try {
+            [p, photos] = await Promise.all([api(`/api/profiles/${MEMBER_ID}`),
+                fetchPhotos(MEMBER_ID).catch(() => null)]);   // 사진 조회가 실패해도 프로필은 보여 준다
+        } catch (e) {
+            root.replaceChildren(el('p', 'msg', e.message));   // 탈퇴·미등록·차단 회원
+            return;
+        }
+        document.title = `${p.nickname} - 취향저격`;
+        root.replaceChildren(profileView(p, followActions(p), { menu: menu(p.nickname), age: AGE, photos }));
+    }
+
+    load();
+</script>
+</body>
+</html>

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>신고 관리 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <style>
+        .scroll { overflow-x: auto; }
+        @media (max-width: 720px) { .container { padding: 24px 20px; } table.list { min-width: 720px; } }
+        .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+        .tabs .btn { padding: 8px 18px; }
+        tbody tr { cursor: pointer; }
+        tbody tr:hover { background: #f7f7f5; }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(true, false)}"></header>
+<main class="container">
+    <a class="muted" href="/admin">‹ 관리자 홈</a>
+    <div class="title-row"><h1>신고 관리</h1></div>
+    <p id="filter" hidden></p>
+    <div class="tabs" id="tabs" role="group" aria-label="신고 상태"></div>
+    <div class="scroll"><table class="list">
+        <thead><tr><th>ID</th><th>대상</th><th>사유</th><th>신고자</th><th>피신고자</th><th>상태</th><th>접수일</th></tr></thead>
+        <tbody id="rows"></tbody>
+    </table></div>
+    <p class="error" id="error" role="alert"></p>
+    <div class="inline" style="justify-content: center; margin-top: 24px">
+        <button class="btn" id="prev" type="button">이전</button>
+        <span class="muted" id="pageNo" style="align-self: center"></span>
+        <button class="btn" id="next" type="button">다음</button>
+    </div>
+</main>
+
+<script src="/js/common.js"></script>
+<script>
+    const SIZE = 20;
+    const memberId = Number(new URLSearchParams(location.search).get('memberId')) || null;
+    let page = 0;
+    showMemberFilter(memberId, '/admin/reports');
+    let status = new URLSearchParams(location.search).get('status');
+    if (!REPORT_STATUS_LABEL[status]) status = '';
+    let requestNo = 0;
+
+    function renderTabs() {
+        document.getElementById('tabs').replaceChildren(...[['', '전체'], ...Object.entries(REPORT_STATUS_LABEL)].map(([value, label]) => {
+            const b = el('button', value === status ? 'btn dark' : 'btn', label);
+            b.type = 'button';
+            b.setAttribute('aria-pressed', String(value === status));
+            b.onclick = () => {
+                status = value;
+                page = 0;
+                const params = new URLSearchParams(location.search);
+                status ? params.set('status', status) : params.delete('status');
+                history.replaceState(null, '', location.pathname + (params.size ? `?${params}` : ''));
+                renderTabs();
+                load();
+            };
+            return b;
+        }));
+    }
+
+    async function load() {
+        const error = document.getElementById('error');
+        error.textContent = '';
+        const current = ++requestNo;
+        let reports;
+        try {
+            reports = await api(`/api/admin/reports?pageNumber=${page}&pageSize=${SIZE}${memberId ? `&memberId=${memberId}` : ''}${status ? `&status=${status}` : ''}`);
+        } catch (e) {
+            if (current === requestNo) error.textContent = e.message;
+            return;
+        }
+        if (current !== requestNo) return;
+        const rows = document.getElementById('rows');
+        rows.replaceChildren(...reports.map(r => {
+            const tr = el('tr');
+            tr.onclick = () => location.href = `/admin/reports/${r.reportId}`;
+            tr.append(el('td', null, r.reportId), el('td', null, `${REPORT_TARGET_LABEL[r.targetType] ?? r.targetType} #${r.targetId}`),
+                el('td', null, r.reason), el('td', null, r.reporterId), el('td', null, r.reportedMemberId),
+                el('td', null, REPORT_STATUS_LABEL[r.status] ?? r.status), el('td', null, fmtDateTime(r.createdAt)));
+            return tr;
+        }));
+        if (!reports.length) {
+            const td = el('td', 'msg', '신고가 없어요.');
+            td.colSpan = 7;
+            const tr = el('tr');
+            tr.append(td);
+            rows.append(tr);
+        }
+        document.getElementById('pageNo').textContent = `${page + 1} 페이지`;
+        document.getElementById('prev').disabled = page === 0;
+        document.getElementById('next').disabled = reports.length < SIZE;
+    }
+
+    document.getElementById('prev').onclick = () => { page--; load(); };
+    document.getElementById('next').onclick = () => { page++; load(); };
+    renderTabs();
+    load();
+</script>
+</body>
+</html>

@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>주선자 신청 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <style>
+        .back { color: #666; font-size: 14px; }
+        h1 { margin: 16px 0 6px; font-size: 24px; }
+        h2 { margin: 36px 0 14px; font-size: 16px; }
+        .notice { margin: 20px 0 0; padding: 14px 20px; border-radius: 10px; background: #fbecea; color: #a93226; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .card { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; padding: 16px; border: 1px solid #ddd; border-radius: 10px; background: #fff; }
+        .card > div { flex: 1; min-width: 0; }
+        .card p { margin: 2px 0 0; }
+        .card .icon { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: #eeeeea; color: #555; font-weight: 700; }
+        .card .pill, .card .btn, .pay-head .pill { flex: none; }
+        .btn[hidden], .pill[hidden] { display: none; }
+        #form { margin-top: 24px; }
+        .count { text-align: right; }
+        .center { text-align: center; }
+        .pay { background: #fafaf8; }
+        .pay-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+        textarea:disabled { background: #f3f3f1; color: #666; resize: none; }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(true, true)}"></header>
+
+<main class="narrow">
+    <a class="back" href="/mypage">‹ 마이페이지로 돌아가기</a>
+    <h1>주선자 신청</h1>
+    <p class="muted" style="margin: 0">휴대폰 인증과 동네 인증을 마치고 신청하면 관리자가 자격을 검증해요</p>
+    <p class="notice" id="rejected" hidden></p>
+    <p class="msg" id="loading">불러오는 중…</p>
+
+    <div id="content" hidden>
+        <h2>1. 인증 및 신청</h2>
+        <div class="card">
+            <span class="icon" aria-hidden="true">휴</span>
+            <div><b>휴대폰 인증</b><p class="muted" id="phoneText"></p></div>
+            <button class="btn" id="verifyPhone" type="button">인증번호 받기</button>
+            <span class="pill" id="phoneState"></span>
+        </div>
+        <div id="phoneForm"></div>
+        <p class="error" id="phoneMsg" role="alert"></p>
+        <div class="card">
+            <span class="icon" aria-hidden="true">동</span>
+            <div><b>동네 인증</b><p class="muted" id="regionText"></p></div>
+            <button class="btn" id="verify" type="button">인증하기</button>
+            <span class="pill" id="regionState"></span>
+        </div>
+        <p class="error" id="regionError" role="alert"></p>
+        <form id="form">
+            <div class="field">
+                <label for="introduction">소개글</label>
+                <textarea class="input" id="introduction" maxlength="1000" placeholder="어떤 만남을 주선하고 싶은지 알려 주세요"></textarea>
+                <p class="hint count" id="count">0 / 1000</p>
+            </div>
+            <button class="btn dark block" id="apply" type="submit">주선자 신청</button>
+            <p class="error center" id="error" role="alert"></p>
+        </form>
+        <p class="muted center" id="applyHint" role="status"></p>
+
+        <h2>2. 정기 결제 신청</h2>
+        <div class="box pay">
+            <div class="pay-head"><b id="payTitle"></b><span class="pill" id="payState"></span></div>
+            <div class="card">
+                <div><b>주선자 정기 결제</b><p class="muted" id="planDesc"></p></div>
+                <b id="planPrice"></b>
+            </div>
+            <button class="btn dark block" id="pay" type="button">결제하기</button>
+            <p class="muted center" id="payHint" style="margin: 14px 0 0"></p>
+        </div>
+    </div>
+</main>
+
+<script src="/js/common.js"></script>
+<script>
+    const $ = (id) => document.getElementById(id);
+
+    let editable = false;   // 신청서를 작성할 수 있는 상태인지 (신청 전·반려)
+    let canVerify = false;  // 기존 대기 신청도 미완료 인증을 진행할 수 있다
+    let region = null;      // 동네 인증 { verifiedValue }, 인증 전이면 null
+    let phone = null;       // 휴대폰 인증 { verifiedValue }, 인증 전이면 null
+
+    // 휴대폰·동네 인증을 모두 마쳐야 신청할 수 있다. 작성 중인 소개글이 지워지지 않도록 인증 관련 부분만 다시 그린다
+    function renderVerified() {
+        const ready = !!region && !!phone;
+        $('phoneText').textContent = phone?.verifiedValue ?? '가입한 전화번호를 인증해요';
+        $('verifyPhone').hidden = !canVerify || !!phone;
+        $('phoneState').hidden = !$('verifyPhone').hidden;
+        $('phoneState').textContent = phone ? '인증 완료' : '인증 전';
+        $('phoneState').classList.toggle('dark', !!phone);
+        $('regionText').textContent = region?.verifiedValue ?? '활동할 동네를 인증해요';
+        $('verify').hidden = !canVerify || !!region;
+        $('regionState').hidden = !$('verify').hidden;
+        $('regionState').textContent = region ? '인증 완료' : '인증 전';
+        $('regionState').classList.toggle('dark', !!region);
+        $('apply').disabled = !editable || !ready;
+        if (editable) $('applyHint').textContent = ready ? '검증 결과는 이 화면에서 확인할 수 있어요' : '휴대폰 인증과 동네 인증을 모두 마치면 신청할 수 있어요';
+    }
+
+    function render(application, plan, subscription) {
+        const status = application?.status;
+        const approved = status === 'APPROVED';
+        // 이미 주선자(이용 중인 HOST 구독)면 조회만 할 수 있다
+        editable = !subscription && (!status || status === 'REJECTED');
+        canVerify = editable || (!subscription && status === 'PENDING');
+
+        $('rejected').hidden = !!subscription || status !== 'REJECTED';
+        $('rejected').textContent = `신청이 반려됐어요. 내용을 보완해 다시 신청할 수 있어요.\n사유: ${application?.rejectReason ?? '-'}`;
+
+        $('introduction').value = application?.introduction ?? '';
+        $('introduction').disabled = !editable;
+        $('introduction').oninput();
+        $('apply').textContent = subscription ? '이미 주선자예요' : { PENDING: '검증 대기 중', APPROVED: '승인 완료', REJECTED: '다시 신청' }[status] ?? '주선자 신청';
+        $('applyHint').textContent = subscription ? '' : {
+            PENDING: '관리자가 자격을 검증하고 있어요. 휴대폰·동네 인증을 마치지 않았다면 지금 인증해 주세요.',
+            APPROVED: '승인됐어요. 아래에서 결제하면 주선자로 활동할 수 있어요.'
+        }[status] ?? '';
+        renderVerified();
+
+        // 결제 대기 = 승인됐지만 이용 중인 HOST 구독이 없는 상태
+        $('payTitle').textContent = subscription ? '주선자로 활동하고 있어요'
+            : approved ? '이제 결제할 수 있어요' : '🔒 관리자 승인 후 결제할 수 있어요';
+        $('payState').textContent = subscription ? '이용 중' : approved ? '결제 대기' : '승인 전';
+        $('payState').classList.toggle('dark', !!subscription);
+        $('planDesc').textContent = plan?.description ?? '';
+        $('planPrice').textContent = plan ? `${plan.price.toLocaleString()}원 / ${plan.durationDays}일` : '';
+        $('pay').textContent = subscription ? '이용 중이에요' : '결제하기';
+        $('pay').disabled = !!subscription || !approved || !plan;
+        $('payHint').textContent = subscription ? `${fmtYmd(subscription.endAt)}까지 이용할 수 있어요`
+            : plan ? '결제가 완료되면 주선자 권한이 부여돼요' : '지금은 판매 중인 주선자 상품이 없어요';
+
+        $('loading').hidden = true;
+        $('content').hidden = false;
+    }
+
+    async function load() {
+        $('loading').textContent = '불러오는 중…';
+        try {
+            const [application, plans, subs, verifiedRegion, verifiedPhone] = await Promise.all([
+                api('/api/hosts/me').catch(e => { if (e.status === 404) return null; throw e; }),   // 404 = 아직 신청 전
+                api('/api/subscription-plans?type=HOST'),
+                api('/api/subscriptions/me'),
+                api('/api/verifications/region').catch(e => { if (e.status === 404) return null; throw e; }),   // 404 = 인증 전
+                api('/api/verifications/phone').catch(e => { if (e.status === 404) return null; throw e; })
+            ]);
+            region = verifiedRegion;
+            phone = verifiedPhone;
+            render(application, plans[0], subs.find(s => s.planType === 'HOST'));
+        } catch (e) {
+            const retry = el('button', 'btn', '다시 시도');
+            retry.type = 'button';
+            retry.onclick = load;
+            $('loading').replaceChildren(e.message + ' ', retry);
+        }
+    }
+
+    $('introduction').oninput = () => $('count').textContent = `${$('introduction').value.length} / 1000`;
+
+    $('verifyPhone').onclick = phoneVerifier($('phoneForm'), $('verifyPhone'), $('phoneMsg'), (verified) => {
+        phone = verified;
+        $('phoneForm').replaceChildren();
+        $('phoneMsg').textContent = '';
+        renderVerified();
+    });
+
+    $('verify').onclick = async () => {
+        $('regionError').textContent = '';
+        $('verify').disabled = true;
+        $('verify').textContent = '확인 중…';
+        try {
+            region = await verifyRegion();
+            renderVerified();
+        } catch (e) {
+            $('regionError').textContent = e.message;
+        }
+        $('verify').disabled = false;
+        $('verify').textContent = '인증하기';
+    };
+
+    $('form').onsubmit = async (e) => {
+        e.preventDefault();
+        $('error').textContent = '';
+        $('apply').disabled = true;
+        try {
+            await api('/api/hosts', { method: 'POST', body: { introduction: $('introduction').value.trim() } });
+        } catch (ex) {
+            $('error').textContent = ex.message;
+            $('apply').disabled = false;
+            return;
+        }
+        load();
+    };
+
+    $('pay').onclick = () => location.href = '/mypage/subscription?plan=HOST';
+
+    load();
+</script>
+</body>
+</html>

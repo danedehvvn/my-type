@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>사진 인증 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <style>
+        #list {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+            gap: 16px;
+        }
+
+        .pair {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            margin: 14px 0;
+        }
+
+        .pair figure {
+            margin: 0;
+        }
+
+        .pair img {
+            width: 100%;
+            aspect-ratio: 1;
+            object-fit: contain;
+            border-radius: 8px;
+            background: #f3f3f1;
+        }
+
+        .pair figcaption {
+            margin-top: 4px;
+            font-size: 13px;
+            color: #888;
+            text-align: center;
+        }
+
+        .inline .btn {
+            flex: 1;
+        }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(true, false)}"></header>
+<main class="container">
+    <a class="muted" href="/admin">‹ 관리자 홈</a>
+    <div class="title-row"><h1>사진 인증</h1></div>
+    <p class="muted">대표 사진과 셀카가 같은 사람인지 확인해 주세요. 셀카는 승인하거나 반려하면 바로 삭제돼요.</p>
+    <div id="list"><p class="msg">불러오는 중…</p></div>
+</main>
+
+<script src="/js/common.js"></script>
+<script>
+    const list = document.getElementById('list');
+
+    function photo(src, caption) {
+        const f = el('figure');
+        const img = el('img');
+        img.src = src;
+        img.alt = caption;
+        f.append(img, el('figcaption', null, caption));
+        return f;
+    }
+
+    function card(p) {
+        const c = el('article', 'box');
+        const pair = el('div', 'pair');
+        pair.append(
+            photo(`/api/profiles/${p.memberId}/images/${p.representativeImageId}/content`, '대표 사진'),
+            photo(`/api/admin/photos/${p.verificationId}/selfie`, '셀카'));
+        const error = el('p', 'error');
+        error.setAttribute('role', 'alert');
+        const reject = el('button', 'btn', '반려');
+        const approve = el('button', 'btn dark', '승인');
+
+        const review = async (label, path) => {
+            if (!confirm(`${p.nickname}님의 사진 인증을 ${label}할까요?`)) return;
+            reject.disabled = approve.disabled = true;
+            try {
+                await api(`/api/admin/photos/${p.verificationId}/${path}`, {method: 'PATCH'});
+                await load();
+            } catch (e) {
+                error.textContent = e.message;
+                reject.disabled = approve.disabled = false;
+            }
+        };
+        reject.onclick = () => review('반려', 'reject');
+        approve.onclick = () => review('승인', `approve?imageId=${p.representativeImageId}`);
+
+        const actions = el('div', 'inline');
+        actions.append(reject, approve);
+        c.append(el('b', null, p.nickname), el('p', 'hint', `${fmtDateTime(p.appliedAt)} 신청`), pair, error, actions);
+        return c;
+    }
+
+    async function load() {
+        try {
+            const pending = await api('/api/admin/photos');
+            list.replaceChildren(...pending.map(card));
+            if (!pending.length) list.append(el('p', 'msg', '확인할 신청이 없어요.'));
+        } catch (e) {
+            list.replaceChildren(el('p', 'msg', e.message));
+        }
+    }
+
+    load();
+</script>
+</body>
+</html>

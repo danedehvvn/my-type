@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>회원 상세 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <style>
+        .sections { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+        .sections h2 { margin: 0 0 18px; font-size: 17px; }
+        dl { display: grid; grid-template-columns: 110px 1fr; gap: 12px; margin: 0; }
+        dt { color: #888; }
+        dd { margin: 0; overflow-wrap: anywhere; }
+        .links { flex-wrap: wrap; margin-top: 24px; }
+        .bad { color: #c0392b; font-weight: 700; }
+        @media (max-width: 760px) { .sections { grid-template-columns: 1fr; } .container { padding: 24px 20px; } }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(true, false)}"></header>
+<main class="container">
+    <a class="muted" href="/admin/members">‹ 회원 목록</a>
+    <div class="title-row" style="margin-top: 12px"><h1 id="title" th:text="|회원 #${id}|">회원</h1></div>
+    <div id="root"><p class="msg" role="status">불러오는 중…</p></div>
+</main>
+
+<script src="/js/common.js"></script>
+<script th:inline="javascript">
+    const MEMBER_ID = /*[[${id}]]*/ 0;
+    const root = document.getElementById('root');
+
+    function section(title, rows) {
+        const box = el('section', 'box');
+        const dl = el('dl');
+        for (const [name, value] of rows) {
+            const dd = el('dd');
+            dd.append(value ?? '-');
+            dl.append(el('dt', null, name), dd);
+        }
+        box.append(el('h2', null, title), dl);
+        return box;
+    }
+
+    function link(text, href, cls = 'btn') {
+        const a = el('a', cls, text);
+        a.href = href;
+        return a;
+    }
+
+    const verified = (done) => done ? '완료' : '미완료';
+    const until = (count, end) => end ? el('span', 'bad', `${count}회 (${fmtYmd(end)} ${fmtDateTime(end).split(') ')[1]}까지)`) : `${count}회`;
+
+    function render(m) {
+        document.getElementById('title').textContent = m.nickname;
+        const basic = [
+            ['회원번호', String(m.id)],
+            ['이메일', m.email],
+            ['닉네임', m.nickname],
+            ['이름', m.name],
+            ['생년월일', fmtYmd(m.birthDate)],
+            ['성별', m.gender === 'FEMALE' ? '여' : '남'],
+            ['전화번호', m.phone],
+            ['회원 권한', ROLE_LABEL[m.role] ?? m.role],
+            ['회원 상태', el('span', m.status === 'ACTIVE' ? null : 'bad', MEMBER_STATUS_LABEL[m.status] ?? m.status)],
+            ['가입일', fmtYmd(m.createdAt)]
+        ];
+        if (m.deletedAt) basic.push(['탈퇴일', fmtYmd(m.deletedAt)]);
+        const sections = el('div', 'sections');
+        sections.append(
+            section('기본 정보', basic),
+            section('신고 및 제재 정보', [
+                ['받은 신고', `${m.reportCount}건`],
+                ['누적 경고', `${m.warningCount}회`],
+                ['채팅 제한', until(m.chatRestrictionCount, m.chatRestrictedUntil)],
+                ['이용 정지', until(m.suspensionCount, m.suspendedUntil)]
+            ]),
+            section('인증 정보', [
+                ['휴대폰 인증', verified(m.phoneVerified)],
+                ['동네 인증', verified(m.regionVerified)],
+                ['사진 인증', verified(m.photoVerified)]
+            ]),
+            section('활동 정보', [
+                ['작성 게시글', `${m.postCount}건`],
+                ['작성 댓글', `${m.commentCount}건`],
+                ['미팅 참여', `${m.meetingCount}회`]
+            ]));
+        const links = el('div', 'inline links');
+        links.append(link('신고 내역', `/admin/reports?memberId=${m.id}`), link('제재 내역', `/admin/restrictions?memberId=${m.id}`));
+        if (m.status !== 'DELETED') links.append(link('프로필 보기', `/profiles/${m.id}`));
+        root.replaceChildren(sections, links);
+    }
+
+    api(`/api/admin/members/${MEMBER_ID}`).then(render, e => root.replaceChildren(el('p', 'msg', e.message)));
+</script>
+</body>
+</html>

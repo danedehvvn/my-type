@@ -1,0 +1,6 @@
+# 복사 후 db.properties로 만들고, 반 값은 적절한 값으로 채워 주세요.
+db.driver=com.mysql.cj.jdbc.Driver
+db.url=jdbc:mysql://localhost:3306/heartbit?serverTimezone=Asia/Seoul
+db.username=root
+db.password=
+KAKAO_REST_API_KEY=

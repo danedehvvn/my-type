@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>제재 내역 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <style>
+        .scroll { overflow-x: auto; }
+        @media (max-width: 720px) { .container { padding: 24px 20px; } table.list { min-width: 860px; } }
+        dialog { width: min(420px, 90vw); border: 0; border-radius: 14px; padding: 24px; }
+        dialog::backdrop { background: rgba(0, 0, 0, .4); }
+        dialog h2 { margin: 0 0 8px; font-size: 18px; }
+        dialog .inline { justify-content: flex-end; }
+        .reason { white-space: pre-wrap; overflow-wrap: anywhere; }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(true, false)}"></header>
+<main class="container">
+    <a class="muted" href="/admin">‹ 관리자 홈</a>
+    <div class="title-row"><h1>제재 내역</h1></div>
+    <p id="filter" hidden></p>
+    <div class="scroll"><table class="list">
+        <thead><tr><th>ID</th><th>회원</th><th>신고</th><th>종류</th><th>사유</th><th>시작</th><th>종료</th><th>상태</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+    </table></div>
+    <p class="error" id="error" role="alert"></p>
+    <div class="inline" style="justify-content: center; margin-top: 24px">
+        <button class="btn" id="prev" type="button">이전</button>
+        <span class="muted" id="pageNo" style="align-self: center"></span>
+        <button class="btn" id="next" type="button">다음</button>
+    </div>
+</main>
+
+<dialog id="liftDialog" aria-labelledby="liftTitle">
+    <form id="liftForm" novalidate>
+        <h2 id="liftTitle"></h2>
+        <p class="muted">이 회원에게 진행 중인 같은 종류의 제재가 모두 해제돼요.</p>
+        <div class="field">
+            <label for="liftReason">사유</label>
+            <textarea class="input" id="liftReason" maxlength="300"></textarea>
+            <p class="hint">회원에게도 보이는 내용이에요.</p>
+            <p class="error" id="liftError" role="alert"></p>
+        </div>
+        <div class="inline">
+            <button class="btn" type="button" id="liftClose">닫기</button>
+            <button class="btn dark" type="submit" id="liftSubmit">해제</button>
+        </div>
+    </form>
+</dialog>
+
+<script src="/js/common.js"></script>
+<script>
+    const SIZE = 20;
+    const error = document.getElementById('error');
+    const memberId = Number(new URLSearchParams(location.search).get('memberId')) || null;
+    let page = 0;
+    showMemberFilter(memberId, '/admin/restrictions');
+
+    function linkCell(href, text) {
+        const td = el('td');
+        const a = el('a', 'link', text);
+        a.href = href;
+        td.append(a);
+        return td;
+    }
+
+    const liftDialog = document.getElementById('liftDialog');
+    const liftReason = document.getElementById('liftReason');
+    const liftError = document.getElementById('liftError');
+    const liftSubmit = document.getElementById('liftSubmit');
+    let target = null;
+
+    function openLift(restriction) {
+        target = restriction;
+        document.getElementById('liftTitle').textContent =
+            `${restriction.nickname}님의 ${RESTRICTION_LABEL[restriction.restrictionType]} 해제`;
+        liftReason.value = '';
+        liftError.textContent = '';
+        liftDialog.showModal();
+    }
+
+    document.getElementById('liftClose').onclick = () => liftDialog.close();
+    document.getElementById('liftForm').onsubmit = async (e) => {
+        e.preventDefault();
+        const reason = liftReason.value.trim();
+        if (!reason) return liftError.textContent = '사유를 입력해 주세요.';
+        liftSubmit.disabled = true;
+        try {
+            await api(`/api/admin/restrictions/${target.id}/lift`, { method: 'PATCH', body: { reason } });
+            liftDialog.close();
+            await load();
+        } catch (ex) {
+            liftError.textContent = ex.message;
+        } finally {
+            liftSubmit.disabled = false;
+        }
+    };
+
+    function statusCell(r) {
+        const td = el('td', 'reason');
+        td.append(restrictionStatus(r));
+        if (r.liftedAt) td.append(el('div', 'muted',
+            `${fmtDateTime(r.liftedAt)} · ${r.liftedByNickname ?? '-'}\n${r.liftReason ?? ''}`));
+        return td;
+    }
+
+    function row(r) {
+        const tr = el('tr');
+        const action = el('td');
+        if (r.active) {
+            const button = el('button', 'btn', '해제');
+            button.type = 'button';
+            button.onclick = () => openLift(r);
+            action.append(button);
+        }
+        tr.append(el('td', null, r.id), linkCell(`/admin/members/${r.memberId}`, r.nickname),
+            r.reportId ? linkCell(`/admin/reports/${r.reportId}`, `#${r.reportId}`) : el('td', null, '-'),
+            el('td', null, RESTRICTION_LABEL[r.restrictionType]), el('td', 'reason', r.reason),
+            el('td', null, fmtDateTime(r.startAt)), el('td', null, r.endAt ? fmtDateTime(r.endAt) : '-'),
+            statusCell(r), action);
+        return tr;
+    }
+
+    async function load() {
+        error.textContent = '';
+        let restrictions;
+        try {
+            restrictions = await api(`/api/admin/restrictions?pageNumber=${page}&pageSize=${SIZE}${memberId ? `&memberId=${memberId}` : ''}`);
+        } catch (e) {
+            error.textContent = e.message;
+            return;
+        }
+        const rows = document.getElementById('rows');
+        rows.replaceChildren(...restrictions.map(row));
+        if (!restrictions.length) {
+            const td = el('td', 'msg', '제재 내역이 없어요.');
+            td.colSpan = 9;
+            const tr = el('tr');
+            tr.append(td);
+            rows.append(tr);
+        }
+        document.getElementById('pageNo').textContent = `${page + 1} 페이지`;
+        document.getElementById('prev').disabled = page === 0;
+        document.getElementById('next').disabled = restrictions.length < SIZE;
+    }
+
+    document.getElementById('prev').onclick = () => { page--; load(); };
+    document.getElementById('next').onclick = () => { page++; load(); };
+    load();
+</script>
+</body>
+</html>

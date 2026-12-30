@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>주선자 평가 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <style>
+        .rate-head { margin-bottom: 24px; text-align: center; }
+        .rate-head h1 { margin: 0 0 8px; font-size: 24px; }
+        .rate-head p { margin: 0; }
+        .meeting { display: flex; align-items: center; gap: 16px; padding: 16px; }
+        .meeting .thumb { width: 74px; height: 74px; flex-shrink: 0; border: 1px solid #ccc; border-radius: 8px; background: #f3f3f1; }
+        .meeting .text { min-width: 0; overflow-wrap: anywhere; }
+        .meeting p { margin: 6px 0 0; }
+        .meeting .host { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+        .meeting .avatar { width: 20px; height: 20px; }
+
+        /* 별점: 라디오를 별로 보여 준다. 고른 별과 그 앞의 별을 채운다 */
+        .stars { margin: 32px 0; padding: 0; border: 0; text-align: center; }
+        .stars legend { width: 100%; margin-bottom: 8px; padding: 0; font-weight: 700; }
+        .stars label { position: relative; display: inline-block; padding: 0 5px; color: #e3e3df; font-size: 40px; line-height: 1.2; cursor: pointer; }
+        .stars input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+        .stars label:has(input:checked), .stars label:has(~ label input:checked) { color: #333; }
+        .stars label:has(input:focus-visible) { outline: 2px solid #333; border-radius: 6px; }
+        .stars p { min-height: 1.5em; margin: 8px 0 0; color: #555; font-size: 14px; }
+        #comment { min-height: 110px; }
+        .foot { margin-top: 20px; text-align: center; }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(true, true)}"></header>
+
+<main class="narrow">
+    <div id="root"><p class="msg">불러오는 중…</p></div>
+
+    <form id="form" novalidate hidden>
+        <div class="rate-head">
+            <h1>미팅은 어떠셨나요?</h1>
+            <p class="muted">주선자에 대한 평가를 남겨 주세요</p>
+        </div>
+        <div class="box meeting">
+            <div class="thumb"></div>
+            <div class="text">
+                <strong id="title"></strong>
+                <p class="muted" id="when"></p>
+                <p class="host"><span class="avatar"></span><span id="host"></span></p>
+            </div>
+        </div>
+        <fieldset class="stars">
+            <legend>평점</legend>
+            <label th:each="n : ${#numbers.sequence(1, 5)}"><input type="radio" name="score" th:value="${n}" th:aria-label="|${n}점|"><span aria-hidden="true">★</span></label>
+            <p id="scoreText" aria-live="polite"></p>
+        </fieldset>
+        <div class="field">
+            <label for="comment">한 줄 후기 <span class="muted">(선택)</span></label>
+            <textarea class="input" id="comment" maxlength="100" placeholder="진행은 어땠는지, 분위기는 어땠는지 적어 주세요"></textarea>
+            <p class="hint count" id="count">0 / 100</p>
+        </div>
+        <p class="error" id="error" role="alert"></p>
+        <button class="btn dark block" type="submit" id="submit">평가 제출</button>
+        <p class="muted foot">참여가 확정된 회원만 한 번 제출할 수 있어요</p>
+    </form>
+</main>
+
+<script src="/js/common.js"></script>
+<script th:inline="javascript">
+    const POST_ID = /*[[${postId}]]*/ 0;
+    const SCORE_TEXT = { 1: '별로였어요', 2: '아쉬웠어요', 3: '보통이에요', 4: '좋았어요', 5: '최고였어요' };
+    const $ = (id) => document.getElementById(id);
+    const form = $('form'), error = $('error'), comment = $('comment');
+    const selected = () => form.querySelector('[name=score]:checked')?.value;
+
+    form.querySelector('.stars').onchange = () => {
+        error.textContent = '';
+        $('scoreText').textContent = `${selected()}점 · ${SCORE_TEXT[selected()]}`;
+    };
+    comment.oninput = () => $('count').textContent = `${comment.value.length} / 100`;
+
+    async function load() {
+        let post;
+        try {
+            const [p, mine, rated] = await Promise.all([
+                api(`/api/posts/${POST_ID}`),
+                api(`/api/posts/${POST_ID}/participations/me`).catch(e => { if (e.status === 404) return null; throw e; }),   // 404 = 신청한 적 없음
+                fetchRatedPostIds()
+            ]);
+            if (!canRateHost(p, mine?.status)) {
+                throw new Error(mine?.status !== 'ACCEPTED' ? '참여가 확정된 회원만 평가할 수 있어요.'
+                    : new Date(p.meetAt) > new Date() ? '미팅이 끝난 뒤에 평가할 수 있어요.' : '평가할 수 없는 만남이에요.');
+            }
+            if (rated.has(POST_ID)) throw new Error('이미 평가한 미팅이에요.');
+            post = p;
+        } catch (e) {
+            $('root').replaceChildren(el('p', 'msg', e.message));
+            return;
+        }
+        $('title').textContent = post.title;
+        $('when').textContent = `${fmtDateTime(post.meetAt)} · ${post.region}`;
+        $('host').textContent = post.nickname;
+        $('root').remove();
+        form.hidden = false;
+
+        form.onsubmit = async (e) => {
+            e.preventDefault();
+            if (!selected()) return error.textContent = '평점을 선택해 주세요.';
+            const submit = $('submit');
+            submit.disabled = true;
+            error.textContent = '';
+            try {
+                await api(`/api/hosts/rate/${POST_ID}`, { method: 'POST', body: {
+                    score: Number(selected()),
+                    comment: comment.value.trim() || null
+                }});
+                alert('평가가 등록되었습니다.');
+                history.length > 1 ? history.back() : location.replace('/');
+            } catch (ex) {
+                error.textContent = ex.message;
+                submit.disabled = ex.status === 409;   // 이미 평가한 미팅은 다시 제출할 수 없다
+            }
+        };
+    }
+
+    load();
+</script>
+</body>
+</html>

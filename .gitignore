@@ -1,0 +1,7 @@
+### .idea ###
+.idea/
+.env
+backup*.sql
+
+# 로컬 이미지 저장 파일 제외
+/data/images/

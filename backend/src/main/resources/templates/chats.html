@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>채팅 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <style>
+        html, body { height: 100%; }
+        body { display: flex; flex-direction: column; }
+        .chat-layout { flex: 1; min-height: 0; display: grid; grid-template-columns: 360px 1fr; max-width: 1200px; width: 100%; margin: 0 auto; border-left: 1px solid #eee; border-right: 1px solid #eee; }
+
+        /* 좌측 목록 */
+        .side { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid #eee; }
+        .side h1 { margin: 24px 24px 16px; font-size: 24px; }
+        .tabs { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid #ddd; }
+        .tabs button { padding: 12px 0; border: 0; border-bottom: 3px solid transparent; background: none; color: #888; cursor: pointer; }
+        .tabs button.active { color: #222; font-weight: 700; border-bottom-color: #333; }
+        .rooms { flex: 1; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+        .rooms li { display: flex; gap: 12px; align-items: center; padding: 16px 20px; cursor: pointer; }
+        .rooms li:hover { background: #f7f7f5; }
+        .rooms li.active { background: #f0f0ed; }
+        .rooms .avatar { width: 44px; height: 44px; }
+        .rooms .body { flex: 1; min-width: 0; }
+        .rooms .name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .rooms .count { margin-left: 4px; color: #999; font-weight: 400; font-size: 13px; }
+        .rooms .preview { margin-top: 4px; color: #666; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .rooms .meta { display: grid; justify-items: end; gap: 6px; flex-shrink: 0; }
+        .rooms .time { font-size: 12px; color: #999; }
+        .badge { min-width: 20px; padding: 1px 6px; border-radius: 999px; background: #333; color: #fff; font-size: 12px; text-align: center; }
+        .rooms .empty { justify-content: center; color: #999; cursor: default; padding: 48px 20px; }
+        .rooms .empty:hover { background: none; }
+
+        /* 우측 대화 */
+        .pane { display: flex; flex-direction: column; min-height: 0; }
+        .placeholder { flex: 1; display: grid; place-content: center; justify-items: center; gap: 8px; color: #888; text-align: center; }
+        .placeholder strong { color: #333; }
+        .room-head { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid #eee; }
+        .room-head .back { border: 0; background: none; font-size: 22px; cursor: pointer; padding: 0 4px; }
+        .room-head .thumb { width: 44px; height: 44px; border-radius: 8px; background: #d8d8d4; flex-shrink: 0; }
+        .room-head .thumb.round { border-radius: 50%; }
+        .room-head .info { flex: 1; min-width: 0; }
+        .room-head .title { display: block; font-weight: 700; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: inherit; }
+        .room-head a.title:hover { text-decoration: underline; }
+        .room-head .sub { margin-top: 3px; font-size: 13px; color: #888; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        /* 단체 채팅 상단 고정 공지 (미팅 일시·장소) */
+        .notice { display: flex; gap: 8px; align-items: center; padding: 10px 20px; border-bottom: 1px solid #eee; background: #f5f5f3; font-size: 14px; }
+        .notice b { margin-right: 4px; }
+        .notice .sep { color: #bbb; }
+        .notice .btn { margin-left: auto; padding: 5px 14px; font-size: 13px; }
+        /* ⋯ 메뉴 */
+        .menu { position: relative; }
+        .menu-btn { width: 36px; height: 36px; border: 0; border-radius: 50%; background: none; font-size: 20px; cursor: pointer; }
+        .menu-btn:hover { background: #f3f3f1; }
+        .menu-list { position: absolute; right: 0; top: 40px; min-width: 150px; padding: 6px; border: 1px solid #ddd; border-radius: 10px; background: #fff;
+                     box-shadow: 0 4px 16px rgba(0, 0, 0, .08); z-index: 10; }
+        .menu-list button { display: block; width: 100%; padding: 10px 12px; border: 0; border-radius: 6px; background: none; text-align: left; cursor: pointer; }
+        .menu-list button:hover { background: #f5f5f3; }
+        .menu-list .danger { color: #c0392b; }
+        .rooms .avatar.square { border-radius: 8px; }
+        dialog { width: min(360px, 90vw); border: 0; border-radius: 14px; padding: 24px; }
+        dialog::backdrop { background: rgba(0, 0, 0, .4); }
+        dialog h2 { margin: 0 0 12px; font-size: 18px; }
+        .member-list { margin: 0 0 16px; padding: 0; list-style: none; max-height: 50vh; overflow-y: auto; }
+        .member-list li { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
+        .member-list .avatar { width: 32px; height: 32px; }
+        .member-list .ops { display: flex; gap: 6px; align-items: center; margin-left: auto; color: #888; font-size: 13px; }
+        .member-list .ops .btn { padding: 5px 14px; font-size: 13px; }
+        .member-list .me { color: #999; font-size: 13px; }
+        .messages { flex: 1; overflow-y: auto; padding: 20px 24px; background: #fafaf8; }
+        .day { margin: 16px 0; text-align: center; font-size: 12px; color: #999; }
+        .msg-row { display: flex; gap: 8px; margin-top: 4px; align-items: flex-end; }
+        .msg-row.mine { justify-content: flex-end; }
+        .msg-row.first { margin-top: 14px; }
+        .msg-col { max-width: 65%; display: grid; gap: 4px; }
+        .mine .msg-col { justify-items: end; }
+        .sender { font-size: 13px; color: #666; }
+        .bubble { padding: 9px 14px; border-radius: 16px; background: #fff; border: 1px solid #eee; white-space: pre-wrap; word-break: break-word; }
+        .mine .bubble { background: #333; color: #fff; border-color: #333; }
+        .stamp { font-size: 11px; color: #aaa; flex-shrink: 0; }
+        .report-msg { flex-shrink: 0; font-size: 11px; color: #888; }
+        .unread { font-size: 11px; font-weight: 700; color: #b7791f; flex-shrink: 0; }
+        .system { margin: 14px auto; padding: 6px 14px; width: fit-content; border-radius: 999px; background: #eeeeea; color: #666; font-size: 13px; }
+        .older { display: block; margin: 0 auto 8px; }
+        .composer { display: flex; gap: 10px; padding: 14px 24px; border-top: 1px solid #eee; }
+        .composer .input { flex: 1; }
+        .conn { padding: 6px 24px; font-size: 12px; color: #c0392b; background: #fdf2f0; }
+        @media (max-width: 760px) { .chat-layout { grid-template-columns: 1fr; } .chat-layout.open .side, .chat-layout:not(.open) .pane { display: none; } }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(true, true)}"></header>
+
+<div class="chat-layout" id="layout">
+    <aside class="side">
+        <h1>채팅</h1>
+        <div class="tabs" role="tablist">
+            <button type="button" role="tab" data-type="DIRECT" class="active" aria-selected="true">1:1 대화</button>
+            <button type="button" role="tab" data-type="GROUP" aria-selected="false">미팅 단체 채팅</button>
+        </div>
+        <ul class="rooms" id="rooms"></ul>
+    </aside>
+
+    <section class="pane" id="pane">
+        <div class="placeholder">
+            <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+                <path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/>
+            </svg>
+            <strong>대화방을 선택해 주세요</strong>
+            <span>목록에서 대화를 선택하면 여기에 대화 내용이 보여요.</span>
+        </div>
+    </section>
+</div>
+
+<dialog id="membersDialog" aria-labelledby="membersTitle">
+    <h2 id="membersTitle">참여자</h2>
+    <ul class="member-list" id="memberList"></ul>
+    <form method="dialog" style="text-align: right"><button class="btn">닫기</button></form>
+</dialog>
+
+<dialog id="matchDialog" aria-labelledby="matchTitle">
+    <h2 id="matchTitle">매칭 요청</h2>
+    <p class="muted">서로 매칭되면 1:1 대화방이 열려요.</p>
+    <ul class="member-list" id="matchList"></ul>
+    <form method="dialog" style="text-align: right"><button class="btn">닫기</button></form>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/sockjs-client@1.6.1/dist/sockjs.min.js"
+        integrity="sha384-svdnwiXBL+Js+yUneJSRFy24NgGiOfDM/vkQl/vCeVrcbYD6yW8EwPr1FnxTEZsR" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@stomp/stompjs@7.0.0/bundles/stomp.umd.min.js"
+        integrity="sha384-Yg6PThfsscS0ZfXqo4wtz8k07HIbE29m8rnDLxFPPCxwsaQtHMkKAG9FQ8n9CpDe" crossorigin="anonymous"></script>
+<script src="/js/common.js"></script>
+<script th:inline="javascript">
+    const MY_ID = /*[[${myId}]]*/ 0;
+    const ROOMS = /*[[${rooms}]]*/ [];               // { roomId, type, title, postId, memberCount, unreadCount, lastContent, lastAt }
+    const INITIAL_ROOM = /*[[${initialRoom}]]*/ null;
+    const PAGE_SIZE = 50;                             // 서버 MESSAGE_LIMIT 과 같게
+
+    let tab = 'DIRECT';
+    let current = null;                               // 열린 방 { roomId, ..., msgs(오래된 순), loaded, hasMore }
+    const roomById = (id) => ROOMS.find(r => r.roomId === id);
+    // 방의 마지막 메시지까지 읽음 처리 (실패해도 대화는 계속한다. 내가 보낸 메시지는 서버가 전송할 때 처리)
+    // 다른 탭을 보고 있으면 읽은 것으로 치지 않고, 돌아왔을 때 처리한다
+    const markRead = (roomId) => document.hidden ? null : api(`/api/chatroom/${roomId}/read`, { method: 'PATCH' }).catch(() => {});
+    document.addEventListener('visibilitychange', () => { if (current?.loaded) markRead(current.roomId); });
+
+    // ── 메시지별 안 읽은 사람 수 : 방에 남은 멤버 중 보낸 사람과 나를 빼고, 읽은 위치가 그 메시지보다 앞인 사람
+    const unreadBy = (m) => (current?.members ?? []).filter(x =>
+        x.memberId !== m.senderId && x.memberId !== MY_ID && (x.lastReadMessageId ?? 0) < m.messageId).length;
+
+    function renderUnread() {
+        const byId = new Map(current.msgs.map(m => [String(m.messageId), m]));
+        document.querySelectorAll('#messages .unread').forEach(n => n.textContent = unreadBy(byId.get(n.dataset.id)) || '');
+    }
+
+    function updateRead(roomId, memberId, messageId) {
+        const member = current?.roomId === roomId && current.members?.find(x => x.memberId === memberId);
+        if (!member) return;
+        member.lastReadMessageId = Math.max(member.lastReadMessageId ?? 0, messageId);
+        renderUnread();
+    }
+
+    // ── 시간 표시
+    const timeOf = (iso) => {
+        const d = new Date(iso), h = d.getHours();
+        return `${h < 12 ? '오전' : '오후'} ${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')}`;
+    };
+    const listTime = (iso) => {
+        if (!iso) return '';
+        const d = new Date(iso), now = new Date();
+        const days = Math.floor((new Date(now.toDateString()) - new Date(d.toDateString())) / 86400000);
+        if (days === 0) return timeOf(iso);
+        if (days === 1) return '어제';
+        return d.getFullYear() === now.getFullYear() ? `${d.getMonth() + 1}월 ${d.getDate()}일` : `${d.getFullYear()}. ${d.getMonth() + 1}. ${d.getDate()}.`;
+    };
+    const dayLabel = (iso) => {
+        const d = new Date(iso);
+        return `${d.getFullYear()}년 ${d.getMonth() + 1}월 ${d.getDate()}일 ${WEEK[d.getDay()]}요일`;
+    };
+
+    // ── 목록
+    function renderRooms() {
+        document.querySelectorAll('.tabs button').forEach(b => {
+            b.classList.toggle('active', b.dataset.type === tab);
+            b.setAttribute('aria-selected', String(b.dataset.type === tab));
+        });
+        const list = document.getElementById('rooms');
+        const shown = ROOMS.filter(r => r.type === tab)
+            .sort((a, b) => (b.lastAt ?? '').localeCompare(a.lastAt ?? ''));
+        if (!shown.length) {
+            list.replaceChildren(el('li', 'empty', tab === 'DIRECT' ? '아직 1:1 대화가 없어요.' : '참여가 확정된 미팅 채팅방이 없어요.'));
+            return;
+        }
+        list.replaceChildren(...shown.map(r => {
+            const li = el('li', current?.roomId === r.roomId ? 'active' : null);
+            li.tabIndex = 0;
+            li.setAttribute('role', 'button');
+            const body = el('div', 'body');
+            const name = el('div', 'name', r.title);
+            if (r.type === 'GROUP') name.append(el('span', 'count', r.memberCount));
+            body.append(name, el('div', 'preview', r.lastContent ?? '대화를 시작해 보세요'));
+            const meta = el('div', 'meta');
+            meta.append(el('span', 'time', listTime(r.lastAt)));
+            if (r.unreadCount > 0) meta.append(el('span', 'badge', r.unreadCount > 99 ? '99+' : r.unreadCount));
+            li.append(el('div', r.type === 'GROUP' ? 'avatar square' : 'avatar'), body, meta);
+            li.onclick = () => openRoom(r.roomId);
+            li.onkeydown = (e) => { if (e.key === 'Enter') openRoom(r.roomId); };
+            return li;
+        }));
+    }
+    document.querySelectorAll('.tabs button').forEach(b => b.onclick = () => { tab = b.dataset.type; renderRooms(); });
+
+    // ── 메시지 그리기 (동시에 보낸 메시지는 id 순서대로 오지 않을 수 있어, 같은 id 만 중복으로 본다)
+    function messageNode(m, prev) {
+        if (m.messageType === 'SYSTEM') return el('div', 'system', m.content);
+        const mine = m.senderId === MY_ID;
+        const first = !prev || prev.senderId !== m.senderId || prev.messageType === 'SYSTEM';
+        const row = el('div', 'msg-row' + (mine ? ' mine' : '') + (first ? ' first' : ''));
+        const col = el('div', 'msg-col');
+        if (!mine && first) col.append(el('span', 'sender', m.senderNickName));
+        col.append(el('div', 'bubble', m.content));
+        const stamp = el('span', 'stamp', timeOf(m.createdAt));
+        const unread = el('span', 'unread', unreadBy(m) || '');
+        unread.dataset.id = m.messageId;
+        if (mine) {
+            row.append(unread, stamp, col);
+        } else {
+            const report = el('a', 'link report-msg', '신고');
+            report.href = `/report?targetType=CHAT_MESSAGE&targetId=${m.messageId}`;
+            report.setAttribute('aria-label', `${m.senderNickName}님의 메시지 신고`);
+            row.append(col, stamp, unread, report);
+        }
+        return row;
+    }
+
+    // 목록(오래된 순)을 노드 배열로 — 날짜가 바뀌면 구분선
+    function buildNodes(msgs, prevMsg) {
+        const nodes = [];
+        let prev = prevMsg;
+        for (const m of msgs) {
+            if (!prev || new Date(prev.createdAt).toDateString() !== new Date(m.createdAt).toDateString()) {
+                nodes.push(el('div', 'day', dayLabel(m.createdAt)));
+                prev = null;
+            }
+            nodes.push(messageNode(m, prev));
+            prev = m;
+        }
+        return nodes;
+    }
+
+    function appendLive(m) {
+        if (!current || current.msgs.some(x => x.messageId === m.messageId)) return;
+        const last = current.msgs.at(-1);
+        const box = document.getElementById('messages');
+        const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+        box.querySelector('.msg')?.remove();                          // "대화를 시작해 보세요" 안내
+        current.msgs.push(m);
+        if (last && m.messageId < last.messageId) {                   // 늦게 온 메시지는 제자리에 넣고 다시 그린다
+            const top = box.scrollTop;
+            current.msgs.sort((a, b) => a.messageId - b.messageId);
+            box.replaceChildren(...buildNodes(current.msgs, null));
+            box.scrollTop = top;
+        } else {
+            box.append(...buildNodes([m], last));
+        }
+        if (nearBottom || m.senderId === MY_ID) box.scrollTop = box.scrollHeight;
+    }
+
+    async function loadOlder() {
+        if (!current?.hasMore || current.loading) return;
+        current.loading = true;
+        const room = current;
+        try {
+            const older = await api(`/api/chatroom/${room.roomId}/messages?before=${room.msgs[0].messageId}`);
+            if (room !== current) return;
+            room.hasMore = older.length === PAGE_SIZE;
+            if (!older.length) return;
+            room.msgs = older.concat(room.msgs);
+            const box = document.getElementById('messages');
+            const keep = box.scrollHeight - box.scrollTop;            // 위에 붙여도 보던 위치 유지
+            box.replaceChildren(...buildNodes(room.msgs, null));      // 날짜 구분선까지 다시 계산
+            box.scrollTop = box.scrollHeight - keep;
+        } catch (e) {
+            alert(e.message);
+        } finally {
+            room.loading = false;
+        }
+    }
+
+    // 취소된 채팅방 입력창 비활성화
+    function setChatReadOnly(roomId, readOnly) {
+
+        if (current?.roomId !== roomId) return;
+
+        current.readOnly = readOnly !== false;
+
+        const composer = document.querySelector('.composer');
+        if (!composer) return;
+
+        const input = composer.querySelector('input');
+        const send = composer.querySelector('button');
+
+        const disabled = !current.loaded || current.readOnly;
+
+        input.disabled = disabled;
+        send.disabled = disabled;
+
+        input.placeholder = current.readOnly
+            ? '취소된 모임은 대화 기록만 조회할 수 있어요.'
+            : '메시지를 입력해 주세요';
+    }
+
+    // ── 대화방 열기
+    async function openRoom(roomId) {
+        const r = roomById(roomId);
+        if (!r) return;
+        tab = r.type;
+        current = { ...r, roomId, msgs: [], loaded: false, hasMore: false, loading: false };
+        history.replaceState(null, '', `/chats?room=${roomId}`);
+        document.getElementById('layout').classList.add('open');
+
+        const pane = document.getElementById('pane');
+        const head = el('div', 'room-head');
+        const back = el('button', 'back', '‹');
+        back.type = 'button';
+        back.setAttribute('aria-label', '목록으로');
+        back.onclick = closeRoom;
+
+        const info = el('div', 'info');
+        const isGroup = r.type === 'GROUP';
+        const title = el(isGroup && r.postId ? 'a' : 'span', 'title', r.title);
+        if (isGroup && r.postId) title.href = `/posts/${r.postId}`;
+        const sub = el('div', 'sub', isGroup ? `참여자 ${r.memberCount}명` : '1:1 대화');
+        info.append(title, sub);
+        head.append(back, el('div', isGroup ? 'thumb' : 'thumb round'), info, roomMenu(r, null));
+
+        // 단체 채팅: 게시글 정보로 부가정보 줄 + 상단 고정 공지 (미팅 일시·장소)
+        const notice = el('div', 'notice');
+        notice.hidden = true;
+        if (isGroup && r.postId) {
+            api(`/api/posts/${r.postId}`).then(post => {
+                if (current?.roomId !== roomId) return;
+                const where = [post.region, post.place].filter(Boolean).join(' · ');
+                sub.textContent = [`참여자 ${current.memberCount ?? r.memberCount}명`, fmtDateTime(post.meetAt), where].filter(Boolean).join(' · ');
+                notice.replaceChildren(el('span', null, '📌'), el('b', null, '일시'), fmtDateTime(post.meetAt),
+                    el('span', 'sep', '·'), el('b', null, '장소'), where || '추후 안내');
+                // 끝난 미팅의 참여자는 매칭을 요청할 수 있다 (서버 MatchService 와 같은 기준, 주선자 제외)
+                if (post.matchType === 'MEETING' && post.status !== 'CANCELLED' && post.memberId !== MY_ID && new Date(post.meetAt) <= new Date()) {
+                    notice.append(button('매칭 요청', 'btn dark', () => showMatches(r.postId)));
+                }
+                notice.hidden = false;
+            }).catch(() => { /* 게시글이 삭제돼도 대화는 볼 수 있게 */ });
+        }
+
+        const box = el('div', 'messages');
+        box.id = 'messages';
+        box.setAttribute('aria-live', 'polite');
+        box.onscroll = () => { if (box.scrollTop < 60) loadOlder(); };
+
+        const form = el('form', 'composer');
+        const input = el('input', 'input');
+        input.placeholder = '메시지를 입력해 주세요';
+        input.maxLength = 1000;
+        input.setAttribute('aria-label', '메시지');
+        const send = el('button', 'btn dark', '전송');
+        input.disabled = true;
+        send.disabled = true;
+        form.append(input, send);
+        form.onsubmit = (e) => {
+            e.preventDefault();
+            if (current?.roomId !== roomId
+                || !current.loaded
+                || current.readOnly) return;
+            const content = input.value.trim();
+            if (!content || !client.connected) return;
+            client.publish({ destination: `/app/${roomId}`, body: JSON.stringify({ content }) });
+            input.value = '';
+        };
+
+        const conn = el('div', 'conn', '서버에 연결하는 중이에요…');
+        conn.hidden = client.connected;
+        conn.id = 'conn';
+        pane.replaceChildren(head, notice, conn, box, form);
+
+        r.unreadCount = 0;
+        renderRooms();
+
+        try {
+            const data = await api(`/api/chatroom/${roomId}`);
+            if (current?.roomId !== roomId) return;
+            const chats = data.chats;
+            current.msgs = chats.slice();
+            current.hasMore = chats.length === PAGE_SIZE;
+            current.loaded = true;
+            markRead(roomId);
+            setChatReadOnly(roomId, data.readOnly);
+            current.members = data.members;
+            current.memberCount = data.members.length;
+            // 1:1 상대는 멤버 목록에서 구한다 (상대가 나갔으면 없음 → 프로필·차단·신고 메뉴 숨김)
+            if (!isGroup) {
+                const partnerId = data.members.find(m => m.memberId !== MY_ID)?.memberId ?? null;
+                head.querySelector('.menu').replaceWith(roomMenu(r, partnerId));
+            }
+            box.replaceChildren(...(chats.length ? buildNodes(chats, null) : [el('p', 'msg', '대화를 시작해 보세요.')]));
+            box.scrollTop = box.scrollHeight;
+            // 기록을 불러오는 사이 도착한 실시간 메시지
+            (pending[roomId] ?? []).forEach(appendLive);
+            delete pending[roomId];
+        } catch (e) {
+            box.replaceChildren(el('p', 'msg', e.message));
+        }
+        input.focus();
+    }
+
+    // ⋯ 메뉴: 단체 — 미팅 정보 · 참여자 목록 · 나가기 / 1:1 — 프로필 보기 · 차단하기 · 신고하기 · 나가기
+    function roomMenu(r, partnerId) {
+        const wrap = el('div', 'menu');
+        const list = el('div', 'menu-list');
+        list.hidden = true;
+        const item = (text, onclick, cls) => {
+            const b = el('button', cls, text);
+            b.type = 'button';
+            b.onclick = () => { list.hidden = true; onclick(); };
+            return b;
+        };
+        if (r.type === 'GROUP') {
+            if (r.postId) list.append(item('미팅 정보 보기', () => location.href = `/posts/${r.postId}`));
+            list.append(item('참여자 목록', showMembers));
+        } else if (partnerId) {
+            list.append(item('프로필 보기', () => location.href = `/profiles/${partnerId}`),
+                        item('차단하기', async () => {
+                            if (await blockMember(partnerId, r.title)) alert('차단했어요. 지난 대화는 볼 수 있지만 서로 메시지를 보낼 수 없어요.');
+                        }),
+                        item('신고하기', () => location.href = `/report?targetType=PROFILE&targetId=${partnerId}`));
+        }
+        list.append(item('채팅방 나가기', leaveRoom, 'danger'));
+        const btn = el('button', 'menu-btn', '⋯');
+        btn.type = 'button';
+        btn.setAttribute('aria-label', '더보기');
+        btn.setAttribute('aria-expanded', 'false');
+        btn.onclick = (e) => {
+            e.stopPropagation();
+            list.hidden = !list.hidden;
+            btn.setAttribute('aria-expanded', String(!list.hidden));
+        };
+        wrap.append(btn, list);
+        return wrap;
+    }
+    document.addEventListener('click', () => document.querySelectorAll('.menu-list').forEach(l => l.hidden = true));
+
+    function showMembers() {
+        const dialog = document.getElementById('membersDialog');
+        const ul = document.getElementById('memberList');
+        ul.replaceChildren(...(current?.members ?? []).map(m => {
+            const li = el('li');
+            const name = m.memberId === MY_ID ? el('span', null, m.nickname) : el('a', 'link', m.nickname);
+            if (m.memberId !== MY_ID) name.href = `/profiles/${m.memberId}`;
+            li.append(avatar(m.memberId), name);
+            if (m.memberId === MY_ID) li.append(el('span', 'me', '나'));
+            return li;
+        }));
+        document.getElementById('membersTitle').textContent = `참여자 ${current?.members?.length ?? 0}명`;
+        dialog.showModal();
+    }
+
+    const button = (text, cls, onclick) => {
+        const b = el('button', cls, text);
+        b.type = 'button';
+        b.onclick = onclick;
+        return b;
+    };
+
+    // ── 매칭: 끝난 미팅의 이성 참여자에게 요청·수락·거절 (수락은 요청과 같은 API)
+    async function showMatches(postId) {
+        try {
+            const partners = await api(`/api/posts/${postId}/matches`);
+            document.getElementById('matchList').replaceChildren(...(partners.length
+                ? partners.map(p => matchRow(postId, p)) : [el('li', 'muted', '매칭할 수 있는 참여자가 없어요.')]));
+            const dialog = document.getElementById('matchDialog');
+            if (!dialog.open) dialog.showModal();
+        } catch (e) {
+            alert(e.message);
+        }
+    }
+
+    function matchRow(postId, p) {
+        const send = async (path, method) => {
+            try {
+                const result = await api(`/api/posts/${postId}/matches/${p.memberId}${path}`, { method });
+                if (result.status === 'MATCHED') return location.href = '/chats';   // 새 1:1 대화방이 목록 맨 위에 보인다
+            } catch (e) {
+                alert(e.message);
+            }
+            await showMatches(postId);
+        };
+        const ops = el('div', 'ops');
+        if (p.status === 'NONE') ops.append(button('매칭 요청', 'btn', () => send('', 'POST')));
+        else if (p.status === 'RECEIVED') ops.append(
+            button('거절', 'btn', () => { if (confirm(`${p.nickname}님의 요청을 거절할까요? 거절하면 다시 매칭할 수 없어요.`)) send('/reject', 'PATCH'); }),
+            button('수락', 'btn dark', () => send('', 'POST')));
+        else ops.append({ SENT: '요청 보냄', MATCHED: '매칭됨', REJECTED: '거절함' }[p.status]);
+        const name = el('a', 'link', p.nickname);
+        name.href = `/profiles/${p.memberId}`;
+        const li = el('li');
+        li.append(avatar(p.memberId), name, ops);
+        return li;
+    }
+
+    // 누가 나가면(SYSTEM 메시지) 멤버를 다시 받아 인원·참여자 목록·1:1 상대 정보만 갱신한다 (입력 중인 글과 스크롤은 유지)
+    async function refreshMembers(r) {
+        const { members, chats, readOnly } = await api(`/api/chatroom/${r.roomId}`);
+
+        setChatReadOnly(r.roomId, readOnly);
+        r.memberCount = members.length;
+        const partnerId = members.find(m => m.memberId !== MY_ID)?.memberId ?? null;
+        if (r.type === 'DIRECT' && !partnerId) r.title = '알 수 없음';   // 서버 목록 조회와 같은 표시
+        if (current?.roomId === r.roomId) {
+            current.members = members;
+            current.memberCount = members.length;
+            renderUnread();
+            const head = document.querySelector('.room-head');
+            if (r.type === 'GROUP') {
+                const sub = head.querySelector('.sub');
+                sub.textContent = sub.textContent.replace(/참여자 \d+명/, `참여자 ${members.length}명`);
+            } else {
+                head.querySelector('.title').textContent = r.title;
+                head.querySelector('.menu').replaceWith(roomMenu(r, partnerId));
+            }
+            if (document.getElementById('membersDialog').open) showMembers();   // 열려 있으면 내용만 다시 그린다
+        }
+        renderRooms();
+        return chats;
+    }
+
+    // 받은 메시지를 목록 미리보기와 열린 방에 반영
+    function receive(r, m) {
+        if (m.messageId >= (r.lastId ?? 0)) {
+            r.lastId = m.messageId;
+            r.lastContent = m.content;
+            r.lastAt = m.createdAt;
+        }
+        if (current?.roomId !== r.roomId) return;
+        current.loaded ? appendLive(m) : (pending[r.roomId] ??= []).push(m);
+    }
+
+    // 연결 전·끊긴 동안 놓친 메시지를 채운다 (이미 있는 메시지는 appendLive 가 거른다)
+    async function syncCurrent() {
+        const room = current;
+        if (!room) return;
+        const r = roomById(room.roomId);
+        const chats = await refreshMembers(r);
+        if (current !== room) return;
+        const last = room.msgs.at(-1);
+        if (last && chats.length === PAGE_SIZE && chats[0].messageId > last.messageId) {   // 한 페이지 넘게 놓쳤으면 최신부터 다시
+            room.msgs = [];
+            room.hasMore = true;
+            document.getElementById('messages').replaceChildren();
+        }
+        chats.forEach(m => receive(r, m));
+        markRead(r.roomId);
+        renderRooms();
+    }
+
+    function closeRoom() {
+        current = null;
+        history.replaceState(null, '', '/chats');
+        document.getElementById('layout').classList.remove('open');
+        location.reload();   // 목록 미리보기·안 읽은 수를 서버 기준으로 다시 받기
+    }
+
+    async function leaveRoom() {
+        if (!confirm('채팅방을 나갈까요? 나가면 대화 목록에서 사라져요.')) return;
+        try {
+            await api(`/api/chatroom/${current.roomId}/me`, { method: 'DELETE' });
+            history.replaceState(null, '', '/chats');
+            location.reload();
+        } catch (e) {
+            alert(e.message);
+        }
+    }
+
+    // ── 소켓: 페이지당 연결 1개, 내 모든 방을 구독해 목록 미리보기·안 읽은 수를 실시간 갱신
+    const pending = {};   // 방을 여는 중(기록 로딩 중) 도착한 메시지
+    const client = new StompJs.Client({
+        webSocketFactory: () => new SockJS('/chat'),   // 같은 origin → accessToken 쿠키로 인증
+        reconnectDelay: 3000,
+        beforeConnect: async () => {
+            try {   // 로그인이 만료됐으면 토큰을 재발급받고 연결한다. 그래도 401이면 api()가 로그인 화면으로 보낸다
+                if ((await fetch('/api/members/me')).status !== 401) return;
+                await fetch('/api/auth/reissue', { method: 'POST', headers: { 'X-XSRF-TOKEN': csrfToken() } });
+                await api('/api/members/me');
+            } catch { /* 서버가 꺼져 있으면 연결도 실패해 3초 뒤 다시 시도한다 */ }
+        },
+        onConnect: () => {
+            document.getElementById('conn')?.setAttribute('hidden', '');
+            for (const r of ROOMS) {
+                client.subscribe(`/topic/${r.roomId}`, (frame) => {
+                    const m = JSON.parse(frame.body);
+                    receive(r, m);
+                    if (m.messageType !== 'SYSTEM') updateRead(r.roomId, m.senderId, m.messageId);   // 보낸 사람은 여기까지 읽었다
+                    if (m.senderId !== MY_ID && m.messageType !== 'SYSTEM') {
+                        if (current?.roomId === r.roomId) markRead(r.roomId); else r.unreadCount++;
+                    }
+                    renderRooms();
+                    if (m.messageType === 'SYSTEM') refreshMembers(r).catch(() => {});   // 갱신에 실패해도 대화는 계속한다
+                });
+                client.subscribe(`/topic/${r.roomId}/read`, (frame) => {
+                    const read = JSON.parse(frame.body);
+                    updateRead(read.roomId, read.memberId, read.lastReadMessageId);
+                });
+            }
+            client.subscribe('/user/queue/error', (frame) => alert(JSON.parse(frame.body).message));   // 내 전송 실패
+            syncCurrent().catch(() => {});
+        },
+        onWebSocketClose: () => document.getElementById('conn')?.removeAttribute('hidden'),
+    });
+    client.activate();
+
+    // 다른 화면(미팅 정보·프로필 등)에 갔다가 뒤로가기로 돌아오면 브라우저가 페이지를 캐시(bfcache)에서 그대로 복원한다.
+    // 그동안 소켓은 이미 닫혀 있으므로, 캐시 복원이면 새로고침해 연결·목록·대화를 다시 받는다 (?room= 이 있어 보던 방으로 열림)
+    window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
+    // 떠날 때 소켓을 정상 종료해 서버에 끊긴 연결이 남지 않게 한다
+    window.addEventListener('pagehide', () => client.deactivate());
+
+    renderRooms();
+    if (INITIAL_ROOM && roomById(INITIAL_ROOM)) openRoom(INITIAL_ROOM);
+    // 매칭 요청 알림에서 온 경우(?match=게시글): 단체방과 매칭 창을 함께 연다. 단체방을 나갔으면 창만 연다
+    const matchPostId = Number(new URLSearchParams(location.search).get('match'));
+    if (matchPostId) {
+        const room = ROOMS.find(r => r.postId === matchPostId);
+        room ? openRoom(room.roomId) : history.replaceState(null, '', '/chats');
+        showMatches(matchPostId);
+    }
+</script>
+</body>
+</html>

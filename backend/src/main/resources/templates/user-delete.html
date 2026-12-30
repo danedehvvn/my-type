@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>회원 탈퇴 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <script src="/js/common.js"></script>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(true, true)}"></header>
+
+<div class="mp-layout">
+    <aside th:replace="~{fragments/mypage-nav :: nav('edit')}"></aside>
+
+    <section style="max-width: 560px">
+        <div class="title-row"><h1>회원 탈퇴</h1></div>
+        <div class="box" style="margin-bottom: 24px">
+            <p style="margin: 0">탈퇴하면 계정과 프로필을 다시 사용할 수 없어요.<br>작성한 모집글은 모두 삭제되고, 아직 열리지 않은 모임은 취소돼요.</p>
+        </div>
+        <form id="form" novalidate>
+            <div class="field">
+                <label for="password">비밀번호 확인</label>
+                <input class="input" id="password" type="password" autocomplete="current-password">
+            </div>
+            <p class="error" id="error" role="alert"></p>
+            <button class="btn dark block" type="submit" id="submit">탈퇴하기</button>
+        </form>
+    </section>
+</div>
+
+<script>
+    document.getElementById('form').onsubmit = async (e) => {
+        e.preventDefault();
+        const password = document.getElementById('password').value;
+        const error = document.getElementById('error');
+        if (!password) return error.textContent = '비밀번호를 입력해 주세요.';
+        if (!confirm('정말 탈퇴할까요?')) return;
+        const submit = document.getElementById('submit');
+        submit.disabled = true;
+        try {
+            await api('/api/members/me', { method: 'DELETE', body: { password } });
+            alert('탈퇴가 완료되었습니다.');
+            location.replace('/');
+        } catch (ex) {
+            error.textContent = ex.message;
+            submit.disabled = false;
+        }
+    };
+</script>
+</body>
+</html>

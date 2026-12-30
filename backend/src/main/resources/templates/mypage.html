@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>마이페이지 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <script src="/js/common.js"></script>
+    <style>
+        .stat-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+        .stat-card { padding: 16px 20px; border: 1px solid #ddd; border-radius: 10px; }
+        .stat-label { margin: 0 0 6px; font-size: 13px; color: #888; }
+        .stat-value { margin: 0; font-size: 17px; font-weight: 700; }
+        /* 동네 인증 카드: 한 줄 전체를 쓰고 버튼은 오른쪽 가운데 */
+        .stat-card.region { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 16px; word-break: keep-all; }
+        .stat-card.region .btn { flex: none; }
+        .stat-card.region [role=alert] { margin: 6px 0 0; }
+        .stat-card.region [role=alert]:empty { margin: 0; }
+        /* 휴대폰 인증 카드 */
+        .stat-card.phone { flex-wrap: wrap; }
+        .stat-card.phone > div { flex: 1; }
+        .stat-card.phone form { flex: 0 0 100%; }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(true, true)}"></header>
+
+<div class="mp-layout">
+    <aside th:replace="~{fragments/mypage-nav :: nav('profile')}"></aside>
+
+    <section>
+        <div class="title-row">
+            <h1 id="heading">내 프로필</h1>
+            <div id="headActions"></div>
+        </div>
+        <div id="root"><p class="msg">불러오는 중…</p></div>
+    </section>
+</div>
+
+<script th:inline="javascript">
+    const AGE = /*[[${age}]]*/ null;
+    const root = document.getElementById('root');
+    const headActions = document.getElementById('headActions');
+    let profile;
+    let photos = null; // 프로필 사진 목록, 조회에 실패하면 null
+
+    const button = (text, cls, onclick) => {
+        const b = el('button', cls, text);
+        b.type = 'button';
+        b.onclick = onclick;
+        return b;
+    };
+
+    // 정기 결제 · 참여 확정 미팅 카드 (설계서 SCR-PRF-003)
+    let subscriptions = [];   // 이용 중인 구독 [{ planName, endAt }], 조회 실패 시 null
+    let participations = [];  // 내 참여 신청 [{ status, post }], 조회 실패 시 null
+    let region = null; // 동네 인증 { verifiedValue, verifiedAt }, 인증 전이면 null
+    let phone = null; // 휴대폰 인증 { verifiedValue, verifiedAt }, 인증 전이면 null
+    let photo = null; // 사진 인증 { status }, 인증 전이면 null
+
+    // 동네 인증 카드 : 브라우저 위치로 동네를 확인한다 (좌표는 서버에 저장하지 않는다)
+    function regionCard() {
+        const c = el('div', 'stat-card region');
+        const text = el('div');
+        const msg = el('p', 'stat-label');
+        msg.setAttribute('role', 'alert');
+        const b = button(region ? '다시 인증' : '동네 인증', 'btn', () => updateRegion(b, msg));
+        text.append(el('p', 'stat-label', '동네 인증'),
+            el('p', 'stat-value', region ? region.verifiedValue : '인증 전'), msg);
+        c.append(text, b);
+        return c;
+    }
+
+    async function updateRegion(b, msg) {
+        b.disabled = true;
+        msg.textContent = '위치 확인 중...';
+        try {
+            region = await verifyRegion();
+            showView();
+        } catch (e) {
+            msg.textContent = e.message;
+            b.disabled = false;
+        }
+    }
+
+    // 휴대폰 인증 카드 : 인증번호 받기 -> 입력 -> 확인 (모양은 동네 인증 카드와 같다)
+    function phoneCard() {
+        const c = el('div', 'stat-card region phone');
+        const text = el('div');
+        const msg = el('p', 'stat-label');
+        msg.setAttribute('role', 'alert');
+
+        const b = button(phone ? '다시 인증' : '인증번호 받기', 'btn', null);
+        b.onclick = phoneVerifier(c, b, msg, (v) => { phone = v; showView(); });
+        text.append(el('p', 'stat-label', '휴대폰 인증'),
+            el('p', 'stat-value', phone ? phone.verifiedValue : '인증 전'), msg);
+        c.append(text, b);
+        return c;
+    }
+
+    // 사진 인증 카드 : 셀카를 내면 관리자가 대표 사진과 비교해서 승인한다
+    const PHOTO_STATUS = { PENDING: '확인 중', VERIFIED: '인증 완료', REJECTED: '반려됨' };
+
+    function photoCard() {
+        const c = el('div', 'stat-card region');
+        const text = el('div');
+        const msg = el('p', 'stat-label',
+            photo?.status === 'REJECTED' ? '대표 사진과 같은 사람인지 확인하기 어려웠어요. 얼굴이 잘 보이는 셀카로 다시 신청해 주세요.' : '');
+        msg.setAttribute('role', 'alert');
+        text.append(el('p', 'stat-label', '사진 인증'),
+            el('p', 'stat-value', PHOTO_STATUS[photo?.status] ?? '인증 전'),
+            el('p', 'stat-label', '대표 사진과 본인 셀카가 같은 사람인지 비교해요.'), msg);
+        c.append(text);
+        if (photo?.status === 'PENDING' || photo?.status === 'VERIFIED') return c;
+
+        const input = el('input');
+        input.type = 'file';
+        input.accept = 'image/jpeg,image/png';
+        input.setAttribute('capture', 'user'); // 휴대폰에서는 앞 카메라가 바로 열린다
+        input.hidden = true;
+        const b = button('셀카 올리기', 'btn', () => input.click());
+        input.onchange = () => input.files[0] && applyPhoto(input, b, msg);
+        c.append(input, b);
+        return c;
+    }
+
+    async function applyPhoto(input, b, msg) {
+        const file = input.files[0];
+        input.value = ''; // 실패한 뒤 같은 파일을 다시 골라도 동작하게 비운다
+        if (file.size > 10 * 1024 * 1024) return msg.textContent = '10MB 이하 사진만 올릴 수 있어요.';
+        const body = new FormData();
+        body.append('selfie', file);
+        b.disabled = true;
+        try {
+            await ensureConsent('SELFIE');
+            msg.textContent = '올리는 중...';
+            photo = await api('/api/verifications/photo', { method: 'POST', body });
+            showView();
+        } catch (e) {
+            msg.textContent = e.message; // ex) 대표 사진을 먼저 등록해 주세요.
+            b.disabled = false;
+        }
+    }
+
+    function statCards() {
+        const card = (label, value) => {
+            const c = el('div', 'stat-card');
+            c.append(el('p', 'stat-label', label), el('p', 'stat-value', value));
+            return c;
+        };
+        const subText = !subscriptions ? '불러오지 못했어요'
+            : subscriptions.map(s => `${s.planName} · ${fmtYmd(s.endAt).slice(5)} 만료`).join(', ') || '없음';
+        // 수락된 신청을 확정으로 세고, 지난 미팅은 뺀다
+        const joinText = !participations ? '불러오지 못했어요'
+            : `${participations.filter(p => p.status === 'ACCEPTED' && new Date(p.post?.meetAt) > new Date()).length}건`;
+        const row = el('div', 'stat-cards');
+        row.append(card('이용 중인 정기 결제', subText),
+            card('참여 확정 미팅', joinText),
+            regionCard(),
+            phoneCard(),
+            photoCard());
+        return row;
+    }
+
+    function showView() {
+        document.getElementById('heading').textContent = '내 프로필';
+        headActions.replaceChildren(button('프로필 수정', 'btn', showEdit));
+        root.replaceChildren(profileView(profile, statCards(), { age: AGE, photos }));
+    }
+
+    // 프로필 수정 상태: 자기소개·관심사(5)·매력(3). 프로필 삭제는 없다.
+    // 프로필 수정 상태 (설계서 SCR-PRF-003 프로필 수정): 사진 · 질문형 자기소개 · 관심사(5) · 매력(3)
+    async function showEdit() {
+        document.getElementById('heading').textContent = '프로필 수정';
+        const error = el('p', 'error');
+        error.setAttribute('role', 'alert');
+
+        // 사진 (저장을 누르면 서버에 반영). 목록을 못 불러왔으면 기존 사진이 없는 것처럼 보이지 않게 편집을 막는다
+        const photoGrid = el('div', 'photos');
+        const photoMsg = el('p', 'error');
+        const photoEdit = photos && photoEditor(photoGrid, photoMsg, undefined, photos);
+        if (!photos) photoMsg.textContent = '사진을 불러오지 못했어요. 새로고침 후 다시 시도해 주세요.';
+
+        // 질문형 자기소개: 저장된 문자열을 질문별 답으로 나눠 채운다
+        const answers = splitIntro(profile.introduction);
+        const introFields = INTRO_QUESTIONS.map((q, i) => {
+            const id = `intro${i}`;
+            const label = el('label', 'question', q);
+            label.htmlFor = id;
+            const ta = el('textarea', 'input');
+            ta.id = id;
+            ta.maxLength = 100;
+            ta.value = answers[i];
+            const count = el('p', 'hint count', `${ta.value.length} / 100`);
+            ta.oninput = () => count.textContent = `${ta.value.length} / 100`;
+            return { ta, nodes: [label, ta, count] };
+        });
+
+        // 관심사·매력 + 선택 개수
+        const tagField = (title, max) => {
+            const countEl = el('span', null, '0');
+            const head = el('span', 'label');
+            const sub = el('span', 'muted');
+            sub.append(` 최대 ${max}개 · `, countEl, '개 선택됨');
+            head.append(title, sub);
+            const box = el('div', 'tags');
+            const f = el('div', 'field');
+            f.append(head, box);
+            return { f, box, countEl };
+        };
+        const interests = tagField('관심사', 5);
+        const charms = tagField('나의 매력', 3);
+
+        const section = (title, ...nodes) => {
+            const f = el('div', 'field');
+            f.append(el('span', 'label', title), ...nodes);
+            return f;
+        };
+        root.replaceChildren(
+            el('p', 'muted', '프로필은 삭제할 수 없고 내용 교체만 가능해요. 사진은 최소 1장이 필요해요.'),
+            section('프로필 사진', photoGrid, photoMsg),
+            section('자기소개', ...introFields.flatMap(x => x.nodes)),
+            interests.f, charms.f, error);
+
+        let getInterests, getCharms;
+        try {
+            [getInterests, getCharms] = await Promise.all([
+                tagPicker(interests.box, 'INTEREST', 5, profile.interests.map(t => t.tagId)),
+                tagPicker(charms.box, 'CHARM', 3, profile.charms.map(t => t.tagId))
+            ]);
+            const sync = () => {
+                interests.countEl.textContent = getInterests().length;
+                charms.countEl.textContent = getCharms().length;
+            };
+            interests.box.addEventListener('change', sync);
+            charms.box.addEventListener('change', sync);
+            sync();
+        } catch (e) {
+            error.textContent = '태그 목록을 불러오지 못했어요. ' + e.message;
+        }
+
+        const save = button('저장', 'btn dark', async () => {
+            save.disabled = true;
+            error.textContent = '';
+            try {
+                if (photoEdit) {
+                    try {
+                        await photoEdit.save();
+                    } finally {   // 일부만 저장됐어도 화면을 서버 상태와 맞춘다. 대표 사진이 바뀌면 사진 인증 상태도 바뀐다
+                        [photos, photo] = await Promise.all([fetchPhotos('me').catch(() => null),
+                            api('/api/verifications/photo').catch(() => null)]);
+                    }
+                }
+                profile = await api('/api/profiles/me', { method: 'PUT', body: {
+                    introduction: joinIntro(introFields.map(x => x.ta.value)),
+                    interestTagIds: getInterests?.() ?? profile.interests.map(t => t.tagId),
+                    charmTagIds: getCharms?.() ?? profile.charms.map(t => t.tagId)
+                }});
+                showView();
+            } catch (e) {
+                error.textContent = e.message;
+                save.disabled = false;
+            }
+        });
+        const actions = el('div', 'inline');
+        actions.append(button('취소', 'btn', showView), save);
+        headActions.replaceChildren(actions);
+    }
+
+    async function load() {
+        try {
+            [profile, subscriptions, participations, region, phone, photo, photos] = await Promise.all([
+                api('/api/profiles/me'),
+                api('/api/subscriptions/me').catch(() => null),   // 카드 조회가 실패해도 프로필은 보여 준다
+                fetchMyParticipations().catch(() => null),
+                api('/api/verifications/region').catch(() => null), // 인증 전이면 404 -> null
+                api('/api/verifications/phone').catch(() => null),
+                api('/api/verifications/photo').catch(() => null),
+                fetchPhotos('me').catch(() => null)
+            ]);
+            showView();
+        } catch (e) {
+            const m = el('p', 'msg', e.message + ' ');
+            m.append(button('다시 시도', 'btn', load));
+            root.replaceChildren(m);
+        }
+    }
+
+    load();
+</script>
+</body>
+</html>

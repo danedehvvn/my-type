@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>로그인 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <style>
+        main { max-width: 480px; margin: 80px auto; padding: 0 24px; }
+        h1 { text-align: center; font-size: 22px; font-weight: 400; color: #777; margin-bottom: 48px; }
+        label { display: block; margin: 24px 0 10px; font-weight: 700; }
+        input { width: 100%; padding: 14px 16px; border: 1px solid #ccc; border-radius: 6px; }
+        .error { min-height: 20px; margin: 12px 0 0; color: #c0392b; font-size: 14px; }
+        .pill { display: block; width: 100%; margin-top: 24px; padding: 16px; border-radius: 999px; font-weight: 700; text-align: center; cursor: pointer; }
+        #submit { border: 0; background: #333; color: #fff; }
+        #submit:disabled { background: #d8d8d4; color: #777; cursor: not-allowed; }
+        hr { margin: 24px 0 0; border: 0; border-top: 1px solid #ddd; }
+        .find { margin: 20px 0 0; text-align: center; }
+        .outline { border: 1px solid #333; background: #fff; }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(false, false)}"></header>
+
+<main>
+    <h1>만남을 시작할 준비 되셨나요?</h1>
+    <form id="form" novalidate>
+        <label for="email">이메일</label>
+        <input id="email" type="email" placeholder="이메일을 입력해 주세요" autocomplete="username" required>
+        <label for="password">비밀번호</label>
+        <input id="password" type="password" placeholder="비밀번호를 입력해 주세요" autocomplete="current-password" required>
+        <p class="error" id="error" role="alert" style="white-space: pre-line; overflow-wrap: anywhere"></p>
+        <button class="pill" id="submit" type="submit" disabled>로그인</button>
+    </form>
+    <p class="find"><a class="link" href="/find-account">이메일·비밀번호 찾기</a></p>
+    <hr>
+    <a class="pill outline" href="/signup">회원가입하기</a>
+</main>
+
+<script>
+    const form = document.getElementById('form');
+    const email = document.getElementById('email');
+    const password = document.getElementById('password');
+    const submit = document.getElementById('submit');
+    const error = document.getElementById('error');
+
+    // 이메일 형식 + 비밀번호 입력 시에만 활성화
+    form.oninput = () => {
+        submit.disabled = !(email.value.trim() && email.checkValidity() && password.value);
+        error.textContent = '';
+    };
+
+    // 로그인 전 보던 화면으로 복귀. 외부 URL로의 이동(open redirect)은 막는다.
+    const redirectTarget = () => {
+        const r = new URLSearchParams(location.search).get('redirect') ?? '';
+        return r.startsWith('/') && !r.startsWith('//') && !r.startsWith('/\\') ? r : '/';
+    };
+
+    const csrfToken = () => decodeURIComponent(document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]+)/)?.[1] ?? '');
+
+    // 보던 화면에서 밀려온 경우, 로그인이 아직 유효하면 토큰만 다시 받아 돌아간다
+    if (new URLSearchParams(location.search).has('redirect')) {
+        fetch('/api/auth/reissue', { method: 'POST', headers: { 'X-XSRF-TOKEN': csrfToken() } })
+            .then(async r => {
+                if (r.ok) return location.replace(redirectTarget());
+                if (r.status === 403) {
+                    const body = await r.json().catch(() => null);
+                    if (body?.message) error.textContent = body.message;
+                }
+            }, () => {});
+    }
+
+    form.onsubmit = async (e) => {
+        e.preventDefault();
+        submit.disabled = true;
+        try {
+            const res = await fetch('/api/auth/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': csrfToken() },
+                body: JSON.stringify({ email: email.value.trim(), password: password.value })
+            });
+            if (res.ok) return location.replace(redirectTarget());
+            const body = await res.json().catch(() => null);
+            error.textContent = body?.message ?? '로그인에 실패했습니다.';
+        } catch {
+            error.textContent = '서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.';
+        }
+        submit.disabled = false;
+    };
+</script>
+</body>
+</html>

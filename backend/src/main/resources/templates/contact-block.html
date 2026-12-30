@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>차단 관리 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <script src="/js/common.js"></script>
+    <style>
+        #blocks { margin: 0; padding: 0; list-style: none; }
+        #blocks li { display: flex; align-items: center; gap: 14px; padding: 16px 0; border-bottom: 1px solid #eee; }
+        #blocks .who { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+        #blocks p { margin: 2px 0 0; font-size: 13px; }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(true, true)}"></header>
+
+<div class="mp-layout">
+    <aside th:replace="~{fragments/mypage-nav :: nav('contacts')}"></aside>
+
+    <section style="max-width: 560px">
+        <div class="title-row"><h1>차단한 회원</h1></div>
+        <p class="hint">직접 차단했거나 신고해서 차단된 회원이에요.</p>
+        <ul id="blocks"></ul>
+        <p class="msg" id="blocksMsg" role="status">불러오는 중…</p>
+
+        <div class="title-row" style="margin-top: 40px">
+            <h1>지인 차단</h1>
+            <button class="btn" type="button" id="unblock" hidden>전체 해제</button>
+        </div>
+
+        <div class="box" style="margin-bottom: 24px">
+            <p style="margin: 0">차단한 지인 <b id="count">-</b>명</p>
+            <p class="hint">연락처에 있는 회원과 서로 보이지 않게 돼요. 누가 가입했는지는 알려 드리지 않아요.</p>
+        </div>
+
+        <form id="form">
+            <div class="field">
+                <label for="file">연락처 파일 불러오기</label>
+                <input class="input" id="file" type="file" accept=".vcf,text/vcard">
+                <p class="hint">휴대폰 연락처 앱에서 내보낸 .vcf 파일을 골라 주세요.</p>
+            </div>
+
+            <div class="field">
+                <label for="phones">전화번호</label>
+                <textarea
+                        class="input" id="phones" rows="6"
+                        style="max-height: 300px"
+                        placeholder="한 줄에 하나씩 입력해 주세요&#10;010-1234-5678"></textarea>
+                <p class="hint">전화번호는 차단할 회원을 찾는 데만 쓰고 저장하지 않아요. 나중에 가입한 지인은 다시 등록해야 차단돼요.</p>
+            </div>
+
+            <p class="error" id="msg" role="alert"></p>
+
+            <button class="btn dark block" type="submit" id="submit">지인 차단하기</button>
+        </form>
+    </section>
+
+    <script>
+        const $ = id => document.getElementById(id);
+
+        async function loadCount() {
+            try {
+                const count = await api('/api/blocks/contacts');
+                $('count').textContent = count;
+                $('unblock').hidden = count === 0;
+            } catch (e) {
+                $('msg').textContent = e.message;
+            }
+        }
+
+        // vcf 파일에서 전화번호(TEL) 줄만 꺼낸다. 이름 같은 다른 정보는 쓰지 않는다.
+        $('file').onchange = async e => {
+            const file = e.target.files[0];
+
+            if (!file) return;
+
+            const numbers = [...(await file.text()).matchAll(/^(?:item\d+\.)?TEL[^:]*:(.+)$/gim)]
+                .map(m => m[1].replace(/^tel:/i, '').trim());
+
+            $('phones').value = numbers.join('\n');
+            $('msg').textContent = numbers.length
+                ? `전화번호 ${numbers.length}개를 불러왔어요.` : '파일에서 전화번호를 찾지 못했어요.'
+        };
+
+        $('form').onsubmit = async e => {
+            e.preventDefault();
+
+            // 숫자와 + 만 남겨서 번호 옆에 적은 이름은 서버로 내보내지 않는다
+            const phones = $('phones').value.split(/[\n,;]/)
+                .map(s => s.replace(/[^\d+]/g, ''))
+                .filter(s => s.length >= 9);
+
+            if (!phones.length) return $('msg').textContent = '전화번호를 입력해 주세요.';
+
+            $('submit').disabled = true;
+
+            try {
+                const blocked = await api('/api/blocks/contacts', {method: 'POST', body: {phones}});
+                $('form').reset();
+                $('msg').textContent = blocked ? `지인 ${blocked}명을 차단했어요.` : '새로 차단할 지인이 없어요.';
+                await loadCount();
+            } catch (ex) {
+                $('msg').textContent = ex.message;
+            }
+            $('submit').disabled = false;
+        };
+
+        $('unblock').onclick = async () => {
+            if (!confirm('지인 차단을 모두 해제할까요?')) return;
+            try {
+                await api('/api/blocks/contacts', {method: 'DELETE'});
+                $('msg').textContent = '지인 차단을 모두 해제했어요.';
+                await loadCount();
+            } catch (e) {
+                $('msg').textContent = e.message;
+            }
+        };
+
+        // 차단한 회원 목록 (지인 차단은 누가 가입했는지 알리지 않으므로 위 인원수로만 보여 준다)
+        function blockRow(m) {
+            const li = el('li');
+            const who = el('div', 'who');
+            who.append(el('b', null, m.nickname),
+                el('p', 'muted', `${m.blockType === 'REPORT' ? '신고로 차단' : '직접 차단'} · ${fmtYmd(m.createdAt)}`));
+            const b = el('button', 'btn', '차단 해제');
+            b.type = 'button';
+            b.onclick = async () => {
+                if (!confirm(`${m.nickname}님의 차단을 해제할까요?`)) return;
+                b.disabled = true;
+                try {
+                    await api(`/api/blocks/${m.memberId}`, {method: 'DELETE'});
+                    await loadBlocks();
+                } catch (e) {
+                    alert(e.message);
+                    b.disabled = false;
+                }
+            };
+            li.append(el('div', 'avatar'), who, b);
+            return li;
+        }
+
+        async function loadBlocks() {
+            try {
+                const blocks = await api('/api/blocks');
+                $('blocks').replaceChildren(...blocks.map(blockRow));
+                $('blocksMsg').textContent = blocks.length ? '' : '차단한 회원이 없어요.';
+            } catch (e) {
+                $('blocksMsg').textContent = e.message;
+            }
+        }
+
+        loadCount();
+        loadBlocks();
+    </script>
+</div>
+</body>
+</html>

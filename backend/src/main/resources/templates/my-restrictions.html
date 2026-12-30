@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>신고·제재 내역 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <script src="/js/common.js"></script>
+    <style>
+        .tabs { display: flex; gap: 8px; margin-bottom: 20px; }
+        .tabs .btn { padding: 8px 18px; }
+        #list { margin: 0; padding: 0; list-style: none; }
+        #list li { padding: 18px 0; border-bottom: 1px solid #eee; overflow-wrap: anywhere; }
+        .top { display: flex; align-items: center; gap: 10px; }
+        .top strong { flex: 1; min-width: 0; }
+        #list p { margin: 8px 0 0; white-space: pre-wrap; }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(true, true)}"></header>
+
+<div class="mp-layout">
+    <aside th:replace="~{fragments/mypage-nav :: nav('restrictions')}"></aside>
+
+    <section style="max-width: 720px">
+        <div class="title-row"><h1>신고·제재 내역</h1></div>
+        <div class="tabs" id="tabs" role="group" aria-label="내역 종류"></div>
+        <ul id="list"></ul>
+        <p class="msg" id="msg" role="status">불러오는 중…</p>
+        <button class="btn block" id="more" type="button" style="margin-top: 20px" hidden>더 보기</button>
+    </section>
+</div>
+
+<script>
+    const SIZE = 20;
+    const TABS = {
+        reports: ['내 신고', '신고한 내역이 없어요.', reportRow],
+        restrictions: ['내 경고·제재', '받은 경고나 제재가 없어요.', restrictionRow]
+    };
+    const list = document.getElementById('list');
+    const msg = document.getElementById('msg');
+    const more = document.getElementById('more');
+    let tab = new URLSearchParams(location.search).get('tab') === 'restrictions' ? 'restrictions' : 'reports';
+    let page = 0;
+    let requestNo = 0;
+
+    function row(title, status, dark, lines) {
+        const li = el('li');
+        const top = el('div', 'top');
+        top.append(el('strong', null, title), el('span', dark ? 'pill dark' : 'pill', status));
+        li.append(top, ...lines.filter(Boolean).map(([cls, text]) => el('p', cls, text)));
+        return li;
+    }
+
+    function reportRow(r) {
+        return row(`${REPORT_TARGET_LABEL[r.targetType] ?? r.targetType} 신고 · ${r.reason}`,
+            REPORT_STATUS_LABEL[r.status] ?? r.status, r.status === 'RECEIVED', [
+                r.detail && [null, r.detail],
+                ['muted', `접수 ${fmtYmd(r.createdAt)}${r.handledAt ? ` · 처리 ${fmtYmd(r.handledAt)}` : ''}`]
+            ]);
+    }
+
+    function restrictionRow(r) {
+        const period = r.restrictionType === 'WARNING' ? `부여 ${fmtYmd(r.startAt)}`
+            : `${fmtYmd(r.startAt)} ~ ${fmtYmd(r.endAt)}`;
+        return row(RESTRICTION_LABEL[r.restrictionType] ?? r.restrictionType, restrictionStatus(r), r.active, [
+            [null, `사유: ${r.reason}`],
+            r.liftReason && [null, `해제 사유: ${r.liftReason}`],
+            ['muted', period]
+        ]);
+    }
+
+    function renderTabs() {
+        document.getElementById('tabs').replaceChildren(...Object.entries(TABS).map(([value, [label]]) => {
+            const b = el('button', value === tab ? 'btn dark' : 'btn', label);
+            b.type = 'button';
+            b.setAttribute('aria-pressed', String(value === tab));
+            b.onclick = () => {
+                tab = value;
+                history.replaceState(null, '', `?tab=${tab}`);
+                start();
+            };
+            return b;
+        }));
+    }
+
+    async function load() {
+        const current = ++requestNo;
+        const [, empty, toRow] = TABS[tab];
+        more.disabled = true;
+        try {
+            const rows = await api(`/api/members/me/${tab}?pageNumber=${page}&pageSize=${SIZE}`);
+            if (current !== requestNo) return;
+            list.append(...rows.map(toRow));
+            msg.textContent = list.children.length ? '' : empty;
+            msg.hidden = list.children.length > 0;
+            more.hidden = rows.length < SIZE;
+            page++;
+        } catch (e) {
+            if (current !== requestNo) return;
+            msg.hidden = false;
+            msg.textContent = e.message;
+            more.hidden = false;
+        }
+        more.disabled = false;
+    }
+
+    function start() {
+        page = 0;
+        list.replaceChildren();
+        msg.hidden = false;
+        msg.textContent = '불러오는 중…';
+        more.hidden = true;
+        renderTabs();
+        load();
+    }
+
+    more.onclick = load;
+    start();
+</script>
+</body>
+</html>

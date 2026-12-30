@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>회원정보 수정 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <script src="/js/common.js"></script>
+    <style>
+        .form { max-width: 640px; }
+        .input:read-only { background: #f3f3f1; color: #777; }
+        .withdraw { display: flex; justify-content: space-between; align-items: center; margin-top: 28px; padding-top: 24px; border-top: 1px solid #ddd; color: #777; font-size: 14px; }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(true, true)}"></header>
+
+<div class="mp-layout">
+    <aside th:replace="~{fragments/mypage-nav :: nav('edit')}"></aside>
+
+    <section class="form">
+        <div class="title-row"><h1>회원정보 수정</h1></div>
+        <form id="form" novalidate>
+            <div class="field">
+                <label for="email">이메일</label>
+                <input class="input" id="email" type="email" readonly>
+            </div>
+            <div class="field">
+                <label for="phone">전화번호</label>
+                <input class="input" id="phone" type="tel" readonly>
+                <p class="hint">이메일과 전화번호는 바꿀 수 없어요.</p>
+            </div>
+            <div class="field">
+                <label for="nickname">닉네임</label>
+                <div class="inline">
+                    <input class="input" id="nickname" placeholder="불러오는 중…">
+                    <button class="btn" type="button" id="checkNickname">중복 확인</button>
+                </div>
+                <p class="error" id="nicknameMsg"></p>
+            </div>
+            <div class="grid2">
+                <div class="field">
+                    <label for="password">새 비밀번호</label>
+                    <input class="input" id="password" type="password" placeholder="새 비밀번호" autocomplete="new-password">
+                </div>
+                <div class="field">
+                    <label for="password2">새 비밀번호 확인</label>
+                    <input class="input" id="password2" type="password" placeholder="다시 입력" autocomplete="new-password">
+                </div>
+            </div>
+            <p class="hint" id="pwHint" style="margin: -8px 0 20px">닉네임만 바꾸려면 새 비밀번호는 비워 두세요. 새 비밀번호를 설정하면 다른 기기에서는 로그아웃돼요.</p>
+            <p class="error" id="error" role="alert"></p>
+            <button class="btn dark block" type="submit" aria-haspopup="dialog">저장</button>
+        </form>
+
+        <dialog class="follow-dialog" id="passwordDialog" aria-labelledby="confirmTitle">
+            <form id="confirmForm">
+                <h2 id="confirmTitle">현재 비밀번호 확인</h2>
+                <div class="field">
+                    <label for="currentPassword">저장하려면 현재 비밀번호를 입력해 주세요.</label>
+                    <input class="input" id="currentPassword" type="password" autocomplete="current-password" required autofocus>
+                    <p class="error" id="confirmError" role="alert"></p>
+                </div>
+                <div class="grid2">
+                    <button class="btn" type="button" id="cancelSave">취소</button>
+                    <button class="btn dark" type="submit" id="save">확인 후 저장</button>
+                </div>
+            </form>
+        </dialog>
+
+        <div class="withdraw">
+            <span>더 이상 취향저격을 이용하지 않으시나요?</span>
+            <a class="link" href="/mypage/user_delete">회원 탈퇴</a>
+        </div>
+    </section>
+</div>
+
+<script>
+    const $ = (id) => document.getElementById(id);
+    let original = '';   // 지금 쓰는 닉네임
+
+    // 이메일·전화번호는 보여 주기만 한다 (수정 API 가 닉네임과 비밀번호만 받는다)
+    api('/api/members/me')
+        .then(m => {
+            original = m.nickname;
+            for (const f of ['email', 'nickname', 'phone']) $(f).value = m[f];
+        })
+        .catch(e => { $('error').textContent = '회원정보를 불러오지 못했어요. ' + e.message; });
+    let verifiedNickname = null;
+
+    $('nickname').oninput = () => {
+        const msg = $('nicknameMsg');
+        msg.className = 'error';
+        msg.textContent = $('nickname').value.trim() !== original && verifiedNickname !== $('nickname').value.trim()
+            ? '닉네임을 바꾸려면 중복 확인을 해 주세요.' : '';
+    };
+
+    const PASSWORD_GUIDE = $('pwHint').textContent;
+    $('password').oninput = () => {
+        const invalid = $('password').value && passwordError($('password').value);
+        $('pwHint').className = invalid ? 'error' : 'hint';
+        $('pwHint').textContent = invalid || PASSWORD_GUIDE;
+    };
+
+    $('checkNickname').onclick = async () => {
+        const v = $('nickname').value.trim();
+        const msg = $('nicknameMsg');
+        msg.className = 'error';
+        if (!v) return msg.textContent = '닉네임을 입력해 주세요.';
+        if (v === original) return msg.textContent = '지금 쓰고 있는 닉네임이에요.';
+        try {
+            await api(`/api/auth/duple_nickname?nickname=${encodeURIComponent(v)}`);
+            verifiedNickname = v;
+            msg.className = 'error ok';
+            msg.textContent = '사용할 수 있어요.';
+        } catch (e) {
+            verifiedNickname = null;
+            msg.textContent = e.message;
+        }
+    };
+
+    const dialog = $('passwordDialog');
+    $('cancelSave').onclick = () => dialog.close();
+    dialog.oncancel = e => { if ($('save').disabled) e.preventDefault(); };
+    dialog.onclose = () => {
+        $('currentPassword').value = '';
+        $('confirmError').textContent = '';
+    };
+
+    $('form').onsubmit = (e) => {
+        e.preventDefault();
+        const nickname = $('nickname').value.trim();
+        const changedNickname = nickname !== '' && nickname !== original;
+        const password = $('password').value;
+        let err = '';
+        if (!nickname && original) err = '닉네임을 입력해 주세요.';
+        else if (changedNickname && nickname !== verifiedNickname) err = '닉네임 중복 확인을 해 주세요.';
+        else if (!changedNickname && !password) err = '변경할 닉네임 또는 비밀번호를 입력해 주세요.';
+        else if (password && passwordError(password)) err = passwordError(password);
+        else if (password !== $('password2').value) err = '새 비밀번호가 일치하지 않아요.';
+        $('error').textContent = err;
+        if (err) return;
+
+        $('currentPassword').value = '';
+        dialog.showModal();
+    };
+
+    $('confirmForm').onsubmit = async (e) => {
+        e.preventDefault();
+        if ($('save').disabled) return;
+        const currentPassword = $('currentPassword').value;
+        if (!currentPassword.trim()) {
+            $('confirmError').textContent = '현재 비밀번호를 입력해 주세요.';
+            $('currentPassword').focus();
+            return;
+        }
+        const nickname = $('nickname').value.trim();
+        $('confirmError').textContent = '';
+        $('cancelSave').disabled = $('save').disabled = true;
+        try {
+            await api('/api/members/me', { method: 'PATCH', body: {
+                currentPassword,
+                nickname: nickname !== original ? nickname : null,
+                password: $('password').value || null
+            }});
+            dialog.close();
+            alert('회원정보가 수정되었습니다.');
+            location.replace('/mypage');
+        } catch (ex) {
+            $('confirmError').textContent = ex.message;
+            $('currentPassword').value = '';
+            $('currentPassword').focus();
+            $('cancelSave').disabled = $('save').disabled = false;
+        }
+    };
+</script>
+</body>
+</html>

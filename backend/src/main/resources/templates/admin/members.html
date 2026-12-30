@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>회원 관리 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <style>
+        .scroll { overflow-x: auto; }
+        .bad { color: #c0392b; font-weight: 700; }
+        td { overflow-wrap: anywhere; }
+        @media (max-width: 720px) { .container { padding: 24px 20px; } table.list { min-width: 760px; } }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(true, false)}"></header>
+<main class="container">
+    <a class="muted" href="/admin">‹ 관리자 홈</a>
+    <div class="title-row"><h1>회원 관리</h1></div>
+    <form class="inline" id="search" role="search" style="margin-bottom: 16px">
+        <input class="input" id="keyword" type="search" maxlength="100" aria-label="이메일 또는 닉네임" placeholder="이메일 또는 닉네임">
+        <button class="btn" type="submit">검색</button>
+    </form>
+    <div class="scroll"><table class="list">
+        <thead><tr><th>ID</th><th>이메일</th><th>닉네임</th><th>이름</th><th>생년월일</th><th>권한</th><th>상태</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+    </table></div>
+    <p class="error" id="error" role="alert"></p>
+    <div class="inline" style="justify-content: center; margin-top: 24px">
+        <button class="btn" id="prev" type="button">이전</button>
+        <span class="muted" id="pageNo" style="align-self: center"></span>
+        <button class="btn" id="next" type="button">다음</button>
+    </div>
+</main>
+
+<script src="/js/common.js"></script>
+<script>
+    const SIZE = 20;
+    let page = 0;
+    let keyword = '';
+
+    async function load() {
+        const error = document.getElementById('error');
+        error.textContent = '';
+        let members;
+        try {
+            members = await api(`/api/admin/members?pageNumber=${page}&pageSize=${SIZE}&keyword=${encodeURIComponent(keyword)}`);
+        } catch (e) {
+            error.textContent = e.message;
+            return;
+        }
+        document.getElementById('rows').replaceChildren(...members.map(m => {
+            const tr = el('tr');
+            const link = el('a', 'link', '상세');
+            link.href = `/admin/members/${m.id}`;
+            const td = el('td');
+            td.append(link);
+            tr.append(el('td', null, m.id), el('td', null, m.email), el('td', null, m.nickname),
+                el('td', null, m.name), el('td', null, m.birthDate ?? '-'),
+                el('td', null, ROLE_LABEL[m.role] ?? m.role),
+                el('td', m.status === 'ACTIVE' ? null : 'bad', MEMBER_STATUS_LABEL[m.status] ?? m.status), td);
+            return tr;
+        }));
+        if (!members.length) document.getElementById('rows').append(Object.assign(el('tr'), { innerHTML: '<td colspan="8" class="msg">' + (keyword ? '검색 결과가 없어요.' : '회원이 없어요.') + '</td>' }));
+        document.getElementById('pageNo').textContent = `${page + 1} 페이지`;
+        document.getElementById('prev').disabled = page === 0;
+        document.getElementById('next').disabled = members.length < SIZE;
+    }
+
+    document.getElementById('search').onsubmit = (e) => {
+        e.preventDefault();
+        keyword = document.getElementById('keyword').value.trim();
+        page = 0;
+        load();
+    };
+    document.getElementById('prev').onclick = () => { page--; load(); };
+    document.getElementById('next').onclick = () => { page++; load(); };
+    load();
+</script>
+</body>
+</html>

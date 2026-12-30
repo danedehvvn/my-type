@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>이메일·비밀번호 찾기 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <style>
+        main { max-width: 480px; }
+        .tabs { display: flex; margin-bottom: 32px; border-bottom: 1px solid #ddd; }
+        .tabs button { flex: 1; padding: 14px; border: 0; border-bottom: 3px solid transparent; background: none; color: #888; cursor: pointer; }
+        .tabs button.active { border-bottom-color: #333; color: #222; font-weight: 700; }
+        .inline .btn { flex: none; }
+        .center { text-align: center; }
+        .result { margin: 0 0 20px; font-size: 20px; font-weight: 700; overflow-wrap: anywhere; }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(false, false)}"></header>
+
+<main class="narrow">
+    <h1 class="page-title">이메일·비밀번호 찾기</h1>
+    <div class="tabs" role="tablist">
+        <button type="button" role="tab" id="emailTab" aria-controls="emailForm">이메일 찾기</button>
+        <button type="button" role="tab" id="passwordTab" aria-controls="passwordForm">비밀번호 찾기</button>
+    </div>
+
+    <form id="emailForm" role="tabpanel" aria-labelledby="emailTab" novalidate>
+        <div class="field">
+            <label for="name">이름</label>
+            <input class="input" id="name" autocomplete="name" placeholder="가입할 때 입력한 이름">
+        </div>
+        <div class="field">
+            <label for="phone1">전화번호</label>
+            <div class="inline">
+                <input class="input" id="phone1" inputmode="numeric" autocomplete="tel" placeholder="예: 01012345678">
+                <button class="btn" type="button" data-send>인증번호 받기</button>
+            </div>
+            <p class="error" data-sent role="status"></p>
+        </div>
+        <div class="field">
+            <label for="code1">인증번호</label>
+            <input class="input" id="code1" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6자리 숫자">
+        </div>
+        <button class="btn dark block" type="submit">이메일 찾기</button>
+        <p class="error center" data-error role="alert"></p>
+    </form>
+
+    <form id="passwordForm" role="tabpanel" aria-labelledby="passwordTab" novalidate hidden>
+        <div class="field">
+            <label for="email">이메일</label>
+            <input class="input" id="email" type="email" autocomplete="username" placeholder="가입한 이메일">
+        </div>
+        <div class="field">
+            <label for="phone2">전화번호</label>
+            <div class="inline">
+                <input class="input" id="phone2" inputmode="numeric" autocomplete="tel" placeholder="예: 01012345678">
+                <button class="btn" type="button" data-send>인증번호 받기</button>
+            </div>
+            <p class="error" data-sent role="status"></p>
+        </div>
+        <div class="field">
+            <label for="code2">인증번호</label>
+            <input class="input" id="code2" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="6자리 숫자">
+        </div>
+        <div class="field">
+            <label for="password">새 비밀번호</label>
+            <input class="input" id="password" type="password" autocomplete="new-password" aria-describedby="pwHint">
+            <p class="hint" id="pwHint">영문과 숫자를 포함해 8~64자로 입력해 주세요.</p>
+        </div>
+        <div class="field">
+            <label for="password2">새 비밀번호 확인</label>
+            <input class="input" id="password2" type="password" autocomplete="new-password">
+        </div>
+        <button class="btn dark block" type="submit">비밀번호 변경</button>
+        <p class="error center" data-error role="alert"></p>
+    </form>
+
+    <section class="box center" id="done" role="status" hidden>
+        <p class="muted" id="doneText"></p>
+        <p class="result" id="doneEmail"></p>
+        <a class="btn dark block" href="/login">로그인하기</a>
+    </section>
+    <p class="center"><a class="link" href="/login">로그인으로 돌아가기</a></p>
+</main>
+
+<script src="/js/common.js"></script>
+<script>
+    const $ = (id) => document.getElementById(id);
+    const emailForm = $('emailForm'), passwordForm = $('passwordForm');
+
+    /** 선택한 탭의 양식만 보여 준다. */
+    function showTab(isEmail) {
+        emailForm.hidden = !isEmail;
+        passwordForm.hidden = isEmail;
+        $('done').hidden = true;
+        markTab($('emailTab'), isEmail);
+        markTab($('passwordTab'), !isEmail);
+    }
+    function markTab(tab, on) {
+        tab.classList.toggle('active', on);
+        tab.setAttribute('aria-selected', String(on));
+    }
+    $('emailTab').onclick = () => showTab(true);
+    $('passwordTab').onclick = () => showTab(false);
+
+    /** 양식 대신 완료 안내를 보여 준다. */
+    function showDone(text, email = '') {
+        emailForm.hidden = passwordForm.hidden = true;
+        $('doneText').textContent = text;
+        $('doneEmail').textContent = email;
+        $('done').hidden = false;
+    }
+
+    /**
+     * 인증번호 요청과 제출을 양식에 연결한다. 두 탭의 흐름이 같아 함께 쓴다.
+     * @param {HTMLFormElement} form 양식
+     * @param {string} url API 경로 (뒤에 /code, /confirm 을 붙인다)
+     * @param {() => object} identity 회원을 찾을 정보
+     * @param {() => object} secret 제출할 때만 보내는 값
+     * @param {() => string} validate 제출 전 검사. 문제가 있으면 안내 문구
+     * @param {(data: object) => void} onDone 성공했을 때 할 일
+     */
+    function connect(form, url, identity, secret, validate, onDone) {
+        const send = form.querySelector('[data-send]');
+        const sent = form.querySelector('[data-sent]');
+        const error = form.querySelector('[data-error]');
+        const submit = form.querySelector('[type=submit]');
+
+        send.onclick = async () => {
+            sent.className = 'error';
+            sent.textContent = '';
+            send.disabled = true;
+            try {
+                await api(`${url}/code`, { method: 'POST', body: identity() });
+                sent.classList.add('ok');
+                sent.textContent = '입력한 정보와 일치하는 회원이 있으면 인증번호를 보냈어요. 3분 안에 입력해 주세요.';
+            } catch (e) {
+                sent.textContent = e.message;
+            }
+            send.disabled = false;
+        };
+
+        form.onsubmit = async (e) => {
+            e.preventDefault();
+            error.textContent = validate();
+            if (error.textContent) return;
+            submit.disabled = true;
+            try {
+                onDone(await api(`${url}/confirm`, { method: 'POST', body: { ...identity(), ...secret() } }));
+                form.reset();
+                sent.textContent = '';
+            } catch (ex) {
+                error.textContent = ex.message;
+            }
+            submit.disabled = false;
+        };
+    }
+
+    connect(emailForm, '/api/auth/find-email',
+        () => ({ name: $('name').value.trim(), phone: $('phone1').value }),
+        () => ({ code: $('code1').value.trim() }),
+        () => $('code1').value.trim() ? '' : '인증번호를 입력해 주세요.',
+        (data) => showDone('가입한 이메일이에요.', data.email));
+
+    connect(passwordForm, '/api/auth/reset-password',
+        () => ({ email: $('email').value.trim(), phone: $('phone2').value }),
+        () => ({ code: $('code2').value.trim(), newPassword: $('password').value }),
+        () => !$('code2').value.trim() ? '인증번호를 입력해 주세요.'
+            : passwordError($('password').value) ? passwordError($('password').value)
+            : $('password').value !== $('password2').value ? '새 비밀번호가 일치하지 않아요.' : '',
+        () => showDone('비밀번호를 변경했어요. 새 비밀번호로 로그인해 주세요.'));
+
+    $('password').oninput = () => {
+        const invalid = $('password').value && passwordError($('password').value);
+        $('pwHint').className = invalid ? 'error' : 'hint';
+        $('pwHint').textContent = invalid || PASSWORD_HINT;
+    };
+
+    showTab(true);
+</script>
+</body>
+</html>

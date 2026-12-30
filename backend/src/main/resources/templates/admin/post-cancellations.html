@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>모임 취소 관리 - 취향저격</title>
+
+    <link rel="stylesheet" href="/css/common.css">
+
+    <style>
+        .request-list {
+            display: grid;
+            gap: 16px;
+        }
+
+        .request-card h2 {
+            margin: 0 0 12px;
+            overflow-wrap: anywhere;
+        }
+
+        .request-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .reason {
+            background: #f5f5f3;
+            padding: 16px;
+            border-radius: 8px;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        .actions {
+            display: flex;
+            gap: 8px;
+            justify-content: flex-end;
+            margin-top: 16px;
+        }
+
+        .pagination {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            margin-top: 24px;
+        }
+    </style>
+</head>
+
+<body>
+
+<header th:replace="~{fragments/header :: header(true, false)}"></header>
+
+<main class="container">
+
+    <a class="muted" href="/admin">‹ 관리자 홈</a>
+
+    <div class="title-row">
+        <h1>모임 취소 관리</h1>
+    </div>
+
+    <div id="requestList" class="request-list">
+        <p class="msg">불러오는 중…</p>
+    </div>
+
+    <div id="pagination" class="pagination"></div>
+</main>
+
+<script src="/js/common.js"></script>
+
+<script>
+    const BASE_URL = '/api/admin/post-cancellation-requests';
+
+    const STATUS = {
+        PENDING: '검토 대기',
+        APPROVED: '승인 완료',
+        REJECTED: '거절'
+    };
+
+    const list = document.getElementById('requestList');
+    const pagination = document.getElementById('pagination');
+
+    let currentPage = 0;
+
+    function actionButton(text, cls, onclick) {
+        const b = el('button', cls, text);
+
+        b.type = 'button';
+        b.onclick = onclick;
+
+        return b;
+    }
+
+    async function processRequest(request, approve, buttons) {
+
+        let body;
+
+        if (approve) {
+            if (!confirm('모임 취소를 승인하시겠습니까?')) {
+                return;
+            }
+        } else {
+            const input = prompt('취소 신청 거절 사유를 입력해주세요.');
+
+            if (input === null) return;
+
+            const reason = input.trim();
+
+            if (!reason || reason.length > 500) {
+                alert('거절 사유는 1~500자여야 합니다.');
+                return;
+            }
+
+            body = { reason };
+        }
+
+        buttons.forEach(b => b.disabled = true);
+
+        try {
+            const action = approve ? 'approve' : 'reject';
+
+            await api(
+                `${BASE_URL}/${request.requestId}/${action}`,
+                { method: 'PATCH', body }
+            );
+
+            alert(approve
+                ? '모임 취소가 승인되었습니다.'
+                : '취소 신청이 거절되었습니다.');
+
+            await load(currentPage);
+
+        } catch (e) {
+            alert(e.message);
+            buttons.forEach(b => b.disabled = false);
+        }
+    }
+
+    function renderRequest(request) {
+
+        const card = el('section', 'box request-card');
+        const head = el('div', 'request-head');
+
+        const title = el('a', 'link', request.postTitle);
+        title.href = `/posts/${request.postId}`;
+
+        head.append(
+            title,
+            el('span', 'pill', STATUS[request.status])
+        );
+
+        card.append(
+            head,
+            el('p', 'muted', `신청자: ${request.requesterNickname}`),
+            el('p', 'muted', `신청 일시: ${fmtDateTime(request.requestedAt)}`),
+            el('h3', null, '취소 사유'),
+            el('p', 'reason', request.reason)
+        );
+
+        if (request.decidedAt) {
+            card.append(
+                el('p', 'muted',
+                    `처리 일시: ${fmtDateTime(request.decidedAt)}`)
+            );
+        }
+
+        if (request.reviewReason) {
+            card.append(
+                el('h3', null, '거절 사유'),
+                el('p', 'reason', request.reviewReason)
+            );
+        }
+
+        if (request.status === 'PENDING') {
+
+            const actions = el('div', 'actions');
+
+            const reject = actionButton(
+                '거절', 'btn',
+                () => processRequest(request, false, [reject, approve])
+            );
+
+            const approve = actionButton(
+                '취소 승인', 'btn dark',
+                () => processRequest(request, true, [reject, approve])
+            );
+
+            actions.append(reject, approve);
+            card.append(actions);
+        }
+
+        return card;
+    }
+
+    async function load(page = 0) {
+
+        try {
+            const data = await api(
+                `${BASE_URL}?page=${page}&size=20`
+            );
+
+            currentPage = page;
+
+            const requests = data.content;
+            const totalPages =
+                data.totalPages ?? data.page?.totalPages ?? 0;
+
+            if (requests.length === 0) {
+                list.replaceChildren(
+                    el('p', 'msg', '등록된 취소 신청이 없습니다.')
+                );
+            } else {
+                list.replaceChildren(...requests.map(renderRequest));
+            }
+
+            const prev = actionButton(
+                '이전', 'btn', () => load(page - 1)
+            );
+
+            const next = actionButton(
+                '다음', 'btn', () => load(page + 1)
+            );
+
+            prev.disabled = page === 0;
+            next.disabled = page + 1 >= totalPages;
+
+            pagination.replaceChildren(
+                prev,
+                el('span', null,
+                    `${page + 1} / ${Math.max(1, totalPages)}`),
+                next
+            );
+
+        } catch (e) {
+            list.replaceChildren(el('p', 'msg', e.message));
+            pagination.replaceChildren();
+        }
+    }
+
+    load();
+</script>
+
+</body>
+</html>

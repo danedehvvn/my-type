@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<body>
+<!-- 마이페이지 좌측 메뉴. active: profile | edit | activity -->
+<aside class="mp-nav" th:fragment="nav(active)">
+    <h2>마이페이지</h2>
+    <a href="/mypage" th:classappend="${active == 'profile'} ? 'active'">내 프로필</a>
+    <a href="/mypage/edit" th:classappend="${active == 'edit'} ? 'active'">회원정보 수정</a>
+    <a href="/mypage/activity" th:classappend="${active == 'activity'} ? 'active'">내 활동</a>
+    <a href="/mypage/subscription">정기 결제</a>
+    <a href="/mypage/host">주선자 신청</a>
+    <a href="/mypage/contacts" th:classappend="${active == 'contacts'} ? 'active'">차단 관리</a>
+    <a href="/mypage/restrictions" th:classappend="${active == 'restrictions'} ? 'active'">신고·제재 내역</a>
+    <a href="/admin" id="adminLink" hidden>관리자 페이지</a>
+    <hr>
+    <button id="logout" type="button">로그아웃</button>
+    <script>
+        // ponytail: 회원 API에 role 이 없어 관리자 전용 API가 열리는지로 판단한다(일반 회원은 403). role 이 내려오면 교체
+        // common.js 를 본문 끝에서 부르는 화면이 있어 로드 후에 실행한다
+        document.addEventListener('DOMContentLoaded', () =>
+            api('/api/admin/hosts?size=1').then(() => document.getElementById('adminLink').hidden = false, () => {}));
+        document.getElementById('logout').onclick = async () => {
+            try {
+                await api('/api/auth/logout', { method: 'POST' });
+                location.replace('/');
+            } catch (e) {
+                alert('로그아웃에 실패했습니다. ' + e.message);
+            }
+        };
+    </script>
+</aside>
+</body>
+</html>

@@ -1,0 +1,15 @@
+# 비밀번호가 든 파일은 이미지에 넣지 않는다
+src/main/resources/db.properties
+**/.env
+**/*.sql
+
+target/
+.mvn/
+.git/
+.idea/
+mvnw
+mvnw.cmd
+Dockerfile
+
+**/data/images/
+**/data/profile-images/

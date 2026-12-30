@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>신고 상세 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <style>
+        dl { display: grid; grid-template-columns: 120px 1fr; gap: 14px 12px; margin: 0 0 24px; }
+        dt { color: #888; }
+        dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .snapshot { max-height: 320px; overflow-y: auto; padding: 14px 16px; border-radius: 8px; background: #f3f3f1; }
+        @media (max-width: 560px) { dl { grid-template-columns: 1fr; gap: 6px; } dd { margin-bottom: 10px; } }
+        #actions[hidden], #restrict[hidden], #period[hidden] { display: none; }
+        #restrict select { margin-top: 6px; }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(true, false)}"></header>
+<main class="narrow">
+    <a class="muted" href="/admin/reports">‹ 신고 목록</a>
+    <div class="title-row" style="margin-top: 12px"><h1 th:text="|신고 #${id}|">신고</h1></div>
+    <div class="box" id="root"><p class="msg">불러오는 중…</p></div>
+    <p class="error" id="error" role="alert"></p>
+    <div class="inline" id="actions" hidden>
+        <button class="btn" type="button" data-status="REJECTED">반려</button>
+        <button class="btn dark" type="button" data-status="RESOLVED">처리 완료</button>
+    </div>
+    <form class="box" id="restrict" style="margin-top: 24px" novalidate hidden>
+        <h2 style="margin: 0 0 6px; font-size: 18px">회원 제재</h2>
+        <div class="field">
+            <label for="type">제재 종류</label>
+            <select class="input" id="type">
+                <option value="message">채팅 제한</option>
+                <option value="warning">경고</option>
+                <option value="suspension">이용 정지</option>
+            </select>
+        </div>
+        <div class="field" id="period">
+            <label for="days">제재 기간</label>
+            <select class="input" id="days"></select>
+        </div>
+        <p class="hint" id="effect" aria-live="polite"></p>
+        <div class="field">
+            <label for="reason">제재 사유</label>
+            <textarea class="input" id="reason" maxlength="300"></textarea>
+        </div>
+        <button class="btn dark block" type="submit">제재하고 신고 처리 완료</button>
+    </form>
+</main>
+
+<script src="/js/common.js"></script>
+<script th:inline="javascript">
+    const REPORT_ID = /*[[${id}]]*/ 0;
+    const root = document.getElementById('root');
+    const error = document.getElementById('error');
+
+    const type = document.getElementById('type');
+    const days = document.getElementById('days');
+    const effect = document.getElementById('effect');
+    let warnings;
+
+    function renderRestriction() {
+        const warning = type.value === 'warning';
+        const suspension = type.value === 'suspension';
+        document.getElementById('period').hidden = warning;
+        const periods = suspension ? [1, 3, 7, 14, 30, 60, 90] : [1, 3, 7, 30];
+        days.replaceChildren(...periods.map(n => new Option(n + '일', n)));
+        if (warning) {
+            effect.textContent = warnings.nextSuspensionDays
+                ? `경고가 ${warnings.count + 1}회로 누적되어 ${warnings.nextSuspensionDays}일간 이용이 정지됩니다. 이미 정지 중이면 더 늦은 종료일을 적용합니다.`
+                : '경고가 3회 누적되면 자동으로 이용이 정지됩니다.';
+        } else {
+            effect.textContent = suspension ? '로그인과 회원 전용 기능 사용을 제한합니다.' : '모든 채팅방에서 메시지 전송을 제한합니다.';
+        }
+    }
+    type.onchange = renderRestriction;
+
+    // 신고 대상으로 이동할 링크 (화면이 있는 대상만)
+    function targetLink(r) {
+        const href = { POST: `/posts/${r.targetId}`, PROFILE: `/profiles/${r.targetId}` }[r.targetType];
+        const label = `${REPORT_TARGET_LABEL[r.targetType] ?? r.targetType} #${r.targetId}`;
+        if (!href) return el('span', null, label);
+        const a = el('a', 'link', label);
+        a.href = href;
+        return a;
+    }
+
+    async function load() {
+        document.getElementById('restrict').hidden = true;
+        document.getElementById('actions').hidden = true;
+        let r;
+        try {
+            r = await api(`/api/admin/reports/${REPORT_ID}`);
+            warnings = await api(`/api/admin/members/${r.reportedMemberId}/warnings`);
+        } catch (e) {
+            root.replaceChildren(el('p', 'msg', e.message));
+            return;
+        }
+        const reported = el('a', 'link', `회원 #${r.reportedMemberId}`);
+        reported.href = `/admin/members/${r.reportedMemberId}`;
+        const reporter = el('a', 'link', `회원 #${r.reporterId}`);
+        reporter.href = `/admin/members/${r.reporterId}`;
+        const dl = el('dl');
+        for (const [k, v] of [
+            ['상태', REPORT_STATUS_LABEL[r.status] ?? r.status],
+            ['대상', targetLink(r)],
+            ['신고 당시 내용', r.targetSnapshot == null
+                ? el('span', 'muted', '저장된 원본이 없는 신고예요.') : el('div', 'snapshot', r.targetSnapshot)],
+            ['피신고자', reported],
+            ['누적 경고', warnings.count + '회'],
+            ['신고자', reporter],
+            ['사유', r.reason],
+            ['상세 내용', r.detail || '-'],
+            ['접수일', fmtDateTime(r.createdAt)],
+            ['처리일', r.handledAt ? fmtDateTime(r.handledAt) : '-']
+        ]) {
+            const dd = el('dd');
+            dd.append(v);
+            dl.append(el('dt', null, k), dd);
+        }
+        root.replaceChildren(dl);
+        const handled = r.status !== 'RECEIVED';
+        document.getElementById('actions').hidden = handled;
+        if (!handled) renderRestriction();
+        document.getElementById('restrict').hidden = handled;
+    }
+
+    async function handle(url, options) {
+        const buttons = document.querySelectorAll('#actions button, #restrict button');
+        error.textContent = '';
+        buttons.forEach(b => b.disabled = true);
+        try {
+            await api(url, options);
+        } catch (e) {
+            error.textContent = e.message;
+        }
+        await load();
+        buttons.forEach(b => b.disabled = false);
+    }
+
+    document.querySelectorAll('#actions button').forEach(b => b.onclick = () => {
+        if (!confirm(b.dataset.status === 'REJECTED' ? '이 신고를 반려할까요?' : '이 신고를 처리 완료할까요?')) return;
+        handle(`/api/admin/reports/${REPORT_ID}?status=${b.dataset.status}`, { method: 'PATCH' });
+    });
+
+    document.getElementById('restrict').onsubmit = (e) => {
+        e.preventDefault();
+        const reason = document.getElementById('reason').value.trim();
+        if (!reason) return error.textContent = '제재 사유를 입력해 주세요.';
+        const body = { reportId: REPORT_ID, reason };
+        let action = '경고 1회 부여';
+        if (type.value === 'warning') {
+            if (warnings.nextSuspensionDays) action += ` 및 ${warnings.nextSuspensionDays}일 이용 정지`;
+        } else {
+            body.days = Number(days.value);
+            action = `${body.days}일간 ${type.selectedOptions[0].textContent}`;
+        }
+        if (!confirm(`${action} 조치를 적용하고 신고를 처리 완료할까요?`)) return;
+        handle('/api/admin/reports/' + type.value, { method: 'POST', body });
+    };
+
+    load();
+</script>
+</body>
+</html>

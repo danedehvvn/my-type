@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="ko" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>관리자 - 취향저격</title>
+    <link rel="stylesheet" href="/css/common.css">
+    <style>
+        .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
+        .cards a { display: block; }
+        .cards a:hover { border-color: #333; }
+        .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 32px; }
+        .stats a { padding: 18px 20px; }
+        .stats a:hover { border-color: #333; }
+        .stats span { color: #777; font-size: 14px; }
+        .stats strong { display: block; margin-top: 6px; font-size: 24px; }
+        @media (max-width: 760px) { .stats { grid-template-columns: 1fr 1fr; } .container { padding: 24px 20px; } }
+        .cards h2 { margin: 0 0 6px; font-size: 18px; }
+    </style>
+</head>
+<body>
+<header th:replace="~{fragments/header :: header(true, false)}"></header>
+<main class="container">
+    <div class="title-row"><h1>관리자</h1></div>
+    <section class="stats" id="stats" aria-label="운영 현황"></section>
+    <p class="error" id="statsError" role="alert" hidden></p>
+    <div class="cards">
+        <a class="box" href="/admin/members"><h2>회원 관리</h2><p class="muted">가입 회원 목록·검색</p></a>
+        <a class="box" href="/admin/hosts"><h2>주선자 검증</h2><p class="muted">주선자 신청 승인·반려</p></a>
+        <a class="box" href="/admin/photos"><h2>사진 인증</h2><p class="muted">프로필 사진 본인 확인</p></a>
+        <a class="box" href="/admin/reports"><h2>신고 관리</h2><p class="muted">신고 접수·처리</p></a>
+        <a class="box" href="/admin/restrictions"><h2>제재 내역</h2><p class="muted">경고 내역 조회 및 채팅 제한·이용 정지 해제</p></a>
+        <a class="box" href="/admin/post-cancellations"><h2>모임 취소 관리</h2><p class="muted">확정 모임 취소 신청 승인·거절</p>
+        </a>
+    </div>
+</main>
+<script src="/js/common.js"></script>
+<script>
+    const STATS = [
+        ['totalMembers', '전체 회원', '명', '/admin/members'],
+        ['todayMembers', '오늘 가입', '명', '/admin/members'],
+        ['pendingReports', '미처리 신고', '건', '/admin/reports?status=RECEIVED'],
+        ['suspendedMembers', '이용 정지 회원', '명', '/admin/restrictions'],
+        ['pendingHosts', '주선자 승인 대기', '건', '/admin/hosts'],
+        ['pendingPhotos', '사진 인증 대기', '건', '/admin/photos'],
+        ['pendingCancellations', '취소 신청 대기', '건', '/admin/post-cancellations'],
+        ['totalPosts', '전체 게시글', '건', '/']
+    ];
+
+    function renderStats(data) {
+        document.getElementById('stats').replaceChildren(...STATS.map(([key, label, unit, href]) => {
+            const card = el('a', 'box');
+            card.href = href;
+            card.append(el('span', null, label), el('strong', null, data ? data[key].toLocaleString('ko-KR') + unit : '-'));
+            return card;
+        }));
+    }
+
+    renderStats(null);
+    api('/api/admin/dashboard').then(renderStats, e => {
+        const error = document.getElementById('statsError');
+        error.textContent = '운영 현황을 불러오지 못했어요. ' + e.message;
+        error.hidden = false;
+    });
+</script>
+</body>
+</html>
